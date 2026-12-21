@@ -58,7 +58,9 @@ export default isFigmaEnvironment
       secret: process.env.PAYLOAD_SECRET || 'twiggy-local-development-secret',
       editor: lexicalEditor(),
       db: sqliteAdapter({
-        client: { url: process.env.DATABASE_URI || `file:${path.resolve(dirname, '../twiggy-local.db')}` },
+        client: {
+          url: process.env.DATABASE_URI || `file:${path.resolve(dirname, '../twiggy-local.db')}`,
+        },
         push: true,
       }),
     })

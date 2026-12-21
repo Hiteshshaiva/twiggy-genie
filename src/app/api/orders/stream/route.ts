@@ -18,11 +18,17 @@ const MAX_DURATION_MS = Number(process.env.ORDER_STREAM_MAX_MS ?? 10 * 60_000)
 
 export async function GET(request: Request) {
   const bearer = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
-  const user: AppUser | null = bearer ? await authenticate(bearer).catch(() => null) : await appAuth.current()
+  const user: AppUser | null = bearer
+    ? await authenticate(bearer).catch(() => null)
+    : await appAuth.current()
   if (!user) {
     return new Response('event: error\ndata: {"error":"Sign in to track your orders."}\n\n', {
       status: 401,
-      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'WWW-Authenticate': 'Bearer' },
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-store',
+        'WWW-Authenticate': 'Bearer',
+      },
     })
   }
 
@@ -40,14 +46,22 @@ export async function GET(request: Request) {
       const send = (event: string, data: unknown, withId = true) => {
         if (closed) return
         sequence += 1
-        controller.enqueue(encoder.encode(`${withId ? `id: ${sequence}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+        controller.enqueue(
+          encoder.encode(
+            `${withId ? `id: ${sequence}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+          ),
+        )
       }
       const stop = () => {
         if (closed) return
         closed = true
         clearTimeout(timer)
         clearInterval(heartbeat)
-        try { controller.close() } catch { /* already closed */ }
+        try {
+          controller.close()
+        } catch {
+          /* already closed */
+        }
       }
 
       // Tell the client how long to wait before reconnecting.

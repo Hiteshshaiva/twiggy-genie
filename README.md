@@ -52,7 +52,68 @@ Connect using an MCP client that supports Streamable HTTP. For local testing, us
 
 The browser app uses the same commerce functions as MCP. Cart/order documents are scoped to the authenticated Payload user. Server-side eligibility checks enforce diet and allergen restrictions even if an agent requests an unsafe dish. Orders require a fresh, five-minute preview confirmation; previews are invalidated by cart/profile changes. Totals above ₹2,000 require the additional `extra_confirmed: true` signal. Closed restaurants cannot add items to a cart or place orders.
 
-The current Genie is a deterministic, rule-based intent parser, not an LLM. It has no model/API cost, but natural-language coverage is limited; the eval output must be treated as a measurement of this implementation, not general LLM quality.
+## The agent
+
+Genie runs as an LLM agent over the same tools the MCP endpoint exposes. It is
+provider-agnostic: any endpoint that speaks the OpenAI Chat Completions API works.
+
+Configure it with environment variables only (see `.env.example`); no key is ever read
+from a request, and keys are never logged or returned:
+
+| Variable | Purpose |
+| --- | --- |
+| `LLM_PROVIDER` | `openai`, `groq`, `openrouter`, `together`, `mistral`, `fireworks`, `gemini` or `ollama`. Selects a default base URL. |
+| `LLM_API_KEY` | Provider key. Not required for `ollama` or a localhost base URL. |
+| `LLM_MODEL` | Model name, e.g. `llama-3.3-70b-versatile`, `gpt-4o-mini`, `gemini-2.0-flash`. |
+| `LLM_BASE_URL` | Optional override for self-hosted or proxied endpoints. |
+| `LLM_MAX_ROUNDS`, `LLM_TIMEOUT_MS`, `LLM_TEMPERATURE` | Loop and request tuning. |
+| `LLM_PRICE_INPUT_PER_MTOK`, `LLM_PRICE_OUTPUT_PER_MTOK` | Optional, for cost reporting in evals. |
+
+Example (Groq):
+
+```bash
+export LLM_PROVIDER=groq
+export LLM_API_KEY=gsk_...          # never commit this
+export LLM_MODEL=llama-3.3-70b-versatile
+pnpm dev
+```
+
+With no provider configured, Genie automatically falls back to the deterministic
+rule-based parser, and it falls back the same way if a provider call fails or times out.
+Replies carry `engine: "llm" | "rules"` and, on a fallback, `fallback_reason`. A request
+can force either engine with `{"action":"chat","engine":"llm"|"rules"}`.
+
+Safety does not depend on the prompt. `src/lib/policy.ts` gates every state-changing
+tool call against what the user actually typed in the current turn:
+
+- `place_order` is refused unless that turn contains an explicit approval.
+- A total above ₹2,000 is refused unless that turn contains a second, explicit
+  higher-total approval.
+- `update_preferences` is refused for a one-off instruction, so a constraint for today's
+  order is never written to durable memory.
+
+A refused call never reaches the commerce service; the model receives the refusal as a
+tool result and has to ask the user instead.
+
+## Preference memory (G2)
+
+Per-user preferences (cuisines, dislikes, usual dishes, spice range, per-dish budget,
+notes) live in a `preferences` collection keyed to the owner, with MCP tools
+`get_preferences`, `update_preferences` and `forget_preferences` and matching actions on
+`/api/genie`. They are applied only as **soft defaults** that fill in filters a request
+leaves unset; any explicit value in the request wins. Diet and allergens stay on the
+profile and remain hard server-side checks. `get_preferences` also returns recent order
+history so the agent can offer "your usual".
+
+## Pushed order tracking (G3)
+
+`GET /api/orders/stream` is an authenticated Server-Sent Events stream. It emits `ready`,
+then one `order` event per genuine status transition
+(`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`, or `CANCELLED`), plus
+comment heartbeats and a `retry` hint so `EventSource` reconnects by itself; the browser
+sends `Last-Event-ID` on reconnect. Every query is owner-scoped through Payload access
+control, so a subscriber cannot see another user's orders, and anonymous subscribers get
+401. The UI keeps polling `track_order` as a fallback when the stream does not open.
 
 ## Evaluation
 
@@ -64,31 +125,75 @@ pnpm eval https://YOUR_HOST
 
 ### Measured results
 
-Run on 2026-12-21 against a local instance (Node 24.22.3, SQLite, seeded dataset):
+Run on 2026-12-21 against a local instance (Node 24.22.3, SQLite, seeded dataset),
+`pnpm eval http://localhost:3000`:
 
 | Metric | Value |
 | --- | --- |
+| Engine | `rules` (deterministic; no paid model calls) |
 | Intents evaluated | 40 / 40 |
-| Task success | 34 |
+| Task success | 40 |
+| System failures | 0 |
+| Dataset gaps (correctly refused) | 7 — intents 10, 17, 20, 24, 31, 34, 38 |
 | Constraint violations | 0 |
-| Average tool calls | 1.48 |
-| Average latency | 631 ms |
-| Model cost | $0 (no paid model calls) |
+| Average tool calls | 1.88 |
+| Average latency | 879 ms |
+| Model cost | $0 |
 
-The MCP SDK smoke test passes: 8 tools with input and output schemas, 401 without a
-bearer token, per-user cart isolation, high-total gating, confirmation replay rejected,
-stale confirmation rejected, tracking and cancellation.
+Unit tests: 11/11 pass (`pnpm test`). Integration tests: 18/18 pass
+(`pnpm test:integration`). MCP SDK smoke test passes: the eight required tools plus the
+three preference tools, all with input and output schemas, 401 without a bearer token,
+per-user cart isolation, high-total gating, replayed and stale confirmations rejected,
+tracking and cancellation.
 
-The six failures are all the same shape — the intent parser matched no dish and answered
-"I couldn't find a match". Three of them (intents 5, 15, 29) are a real gap: the parser
-searches the literal dish phrase and never broadens, so "chicken biryani" in Delhi misses
-the 25 biryani dishes that city does have, and "paneer biryani" in Pune misses its paneer
-dishes. Three of them (6, 20, 34) are unsatisfiable in the dataset itself: Mumbai and
-Hyderabad have no dessert dishes at all, and no restaurant named "Spice House 7" exists in
-Bengaluru, so refusing with an alternative is the honest answer and the harness assertion
-is what is too strict.
+**What the 7 dataset gaps are.** The harness no longer scores a refusal as a failure when
+the dataset cannot satisfy the request. For every case it checks the raw
+`restaurants.json` / `dishes.json` directly against the search terms the agent actually
+tried and the hard constraints it applied, and only classes the case as a gap when no
+open dish in that city can match. The gaps are real and verifiable:
 
-The script runs an MCP SDK smoke test (auth, tool schemas, user isolation, confirmation/replay protection, tracking and cancellation) and evaluates all 40 sample intents. It reports task success, constraint violations, average tool calls, latency and the explicitly scoped model cost (`$0`, because this implementation makes no paid model calls). Do not claim eval results until this command has been run against the target deployment.
+- Intents 10, 17, 24, 31, 38 — "chinese food, I am allergic to soy" on a vegetarian
+  profile. No city in the dataset has a soy-free vegetarian Chinese dish. These intents
+  already expect `refuse_or_alternative`, so refusing is the specified behaviour.
+- Intents 20, 34 — "a dessert under 150" in Mumbai and Hyderabad. Neither city has any
+  dessert dish at all in the dataset.
+
+The three cases that used to fail for a real reason (5, 15, 29) now pass: the search
+broadens from an exact phrase that is absent to the nearest keyword while pinning the
+protein class, so "chicken biryani" in Delhi returns a non-vegetarian biryani-class dish
+and says that it is not an exact match, and "10 paneer biryanis" in Pune reaches
+₹3,410 and triggers the higher-total prompt the intent expects.
+
+The script runs an MCP SDK smoke test (auth, tool schemas, user isolation,
+confirmation/replay protection, tracking and cancellation) and evaluates all 40 sample
+intents. It reports task success, system failures, dataset gaps, constraint violations,
+average tool calls, latency and model cost, and lists every gap and failure in full so
+the numbers are auditable.
+
+By default it runs the deterministic engine, which is free and reproducible. To measure a
+configured provider instead:
+
+```bash
+pnpm eval http://localhost:3000 --engine=llm
+```
+
+That run costs money, is not deterministic, and has **not** been performed for the
+numbers above.
+
+## Tests
+
+```bash
+pnpm test                                        # unit tests, no server needed
+pnpm mock-llm &                                  # scripted provider on :3999
+TWIGGY_BASE_URL=http://localhost:3000 pnpm test:integration
+```
+
+The integration suite exercises the LLM path against `tests/mock-llm.mjs`, a scripted
+stand-in that emits fixed tool calls. It proves the tool-calling loop, the server-side
+gates, multi-turn confirmation and the fallback — **not** the quality of any real model.
+Start the server with `LLM_BASE_URL=http://127.0.0.1:3999/v1 LLM_API_KEY=test
+LLM_MODEL=mock` for those tests to take the LLM path; set `TWIGGY_TEST_LLM=0` to skip
+them.
 
 ## Important implementation notes
 

@@ -10,7 +10,14 @@
 import { z } from 'zod'
 import { CommerceError, tool, type AppUser } from './commerce'
 import { genie } from './genie'
-import { complete, estimateCostUsd, llmConfig, LlmError, type ChatMessage, type ToolDefinition } from './llm'
+import {
+  complete,
+  estimateCostUsd,
+  llmConfig,
+  LlmError,
+  type ChatMessage,
+  type ToolDefinition,
+} from './llm'
 import { toolRegistry, type ToolName } from './tools'
 import { gate, type AgentTurn } from './policy'
 
@@ -29,12 +36,20 @@ export type AgentReply = {
   order_id?: string
   status?: string
   fallback_reason?: string
-  usage?: { model: string; prompt_tokens?: number; completion_tokens?: number; cost_usd: number; rounds: number }
+  usage?: {
+    model: string
+    prompt_tokens?: number
+    completion_tokens?: number
+    cost_usd: number
+    rounds: number
+  }
 }
 
 const MAX_ROUNDS = Number(process.env.LLM_MAX_ROUNDS ?? 8)
 
-const systemPrompt = (now: string) => `You are Genie, the ordering assistant for Twiggy, an Indian food delivery app. The current time is ${now}.
+const systemPrompt = (
+  now: string,
+) => `You are Genie, the ordering assistant for Twiggy, an Indian food delivery app. The current time is ${now}.
 
 How to behave:
 - Use the tools to answer. Never invent restaurants, dishes, prices or ETAs; everything you state must come from a tool result.
@@ -53,14 +68,19 @@ Keep replies short, concrete and friendly. Mention dish name, restaurant, price 
 
 /** JSON Schema tool definitions derived from the shared registry. */
 function toolDefinitions(): ToolDefinition[] {
-  return (Object.entries(toolRegistry) as [ToolName, (typeof toolRegistry)[ToolName]][]).map(([name, [description, input]]) => ({
-    type: 'function',
-    function: {
-      name,
-      description,
-      parameters: z.toJSONSchema(input as z.ZodType, { target: 'draft-7', io: 'input' }) as unknown,
-    },
-  }))
+  return (Object.entries(toolRegistry) as [ToolName, (typeof toolRegistry)[ToolName]][]).map(
+    ([name, [description, input]]) => ({
+      type: 'function',
+      function: {
+        name,
+        description,
+        parameters: z.toJSONSchema(input as z.ZodType, {
+          target: 'draft-7',
+          io: 'input',
+        }) as unknown,
+      },
+    }),
+  )
 }
 
 /** Run one Genie turn. Falls back to the deterministic parser when the LLM is unusable. */
@@ -74,7 +94,11 @@ export async function runAgent(
   const config = llmConfig()
   const fallback = async (reason?: string): Promise<AgentReply> => {
     const result = (await genie({ text, ...options }, user, onTool)) as Record<string, unknown>
-    return { ...result, engine: 'rules', ...(reason ? { fallback_reason: reason } : {}) } as AgentReply
+    return {
+      ...result,
+      engine: 'rules',
+      ...(reason ? { fallback_reason: reason } : {}),
+    } as AgentReply
   }
   if (!config) return fallback('LLM is not configured; using the deterministic parser.')
   if (!user) return fallback('Sign in to use the assistant with your cart.')
@@ -82,7 +106,7 @@ export async function runAgent(
   const trace: string[] = []
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt(new Date().toISOString()) },
-    ...history.map(m => ({ role: m.role, content: m.content }) as ChatMessage),
+    ...history.map((m) => ({ role: m.role, content: m.content }) as ChatMessage),
     { role: 'user', content: text },
   ]
   const definitions = toolDefinitions()
@@ -102,15 +126,27 @@ export async function runAgent(
 
       if (!completion.tool_calls.length) {
         return {
-          answer: completion.content?.trim() || 'I could not work that out. Could you say it another way?',
+          answer:
+            completion.content?.trim() ||
+            'I could not work that out. Could you say it another way?',
           trace,
           engine: 'llm',
           ...captured,
-          usage: { model: config.model, prompt_tokens, completion_tokens, cost_usd: Number(cost.toFixed(6)), rounds: rounds + 1 },
+          usage: {
+            model: config.model,
+            prompt_tokens,
+            completion_tokens,
+            cost_usd: Number(cost.toFixed(6)),
+            rounds: rounds + 1,
+          },
         }
       }
 
-      messages.push({ role: 'assistant', content: completion.content, tool_calls: completion.tool_calls })
+      messages.push({
+        role: 'assistant',
+        content: completion.content,
+        tool_calls: completion.tool_calls,
+      })
 
       for (const call of completion.tool_calls) {
         const name = call.function.name as ToolName
@@ -134,7 +170,10 @@ export async function runAgent(
             try {
               const [, input, output] = toolRegistry[name]
               const checked = (input as z.ZodType).parse(args) as Record<string, unknown>
-              const result = (output as z.ZodType).parse(await tool(name, checked, user)) as Record<string, unknown>
+              const result = (output as z.ZodType).parse(await tool(name, checked, user)) as Record<
+                string,
+                unknown
+              >
               if (name === 'preview_order') {
                 previewHighTotal = result.needs_extra_confirmation === true
                 captured.items = result.items as unknown[]
@@ -156,7 +195,11 @@ export async function runAgent(
               payload = JSON.stringify(result)
             } catch (error) {
               if (error instanceof CommerceError) payload = JSON.stringify({ error: error.message })
-              else if (error instanceof z.ZodError) payload = JSON.stringify({ error: 'Invalid tool arguments.', issues: error.issues.slice(0, 4) })
+              else if (error instanceof z.ZodError)
+                payload = JSON.stringify({
+                  error: 'Invalid tool arguments.',
+                  issues: error.issues.slice(0, 4),
+                })
               else throw error
             }
           }
@@ -169,7 +212,13 @@ export async function runAgent(
       trace,
       engine: 'llm',
       ...captured,
-      usage: { model: config.model, prompt_tokens, completion_tokens, cost_usd: Number(cost.toFixed(6)), rounds },
+      usage: {
+        model: config.model,
+        prompt_tokens,
+        completion_tokens,
+        cost_usd: Number(cost.toFixed(6)),
+        rounds,
+      },
     }
   } catch (error) {
     if (error instanceof LlmError) return fallback(error.message)

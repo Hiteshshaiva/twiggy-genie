@@ -33,8 +33,29 @@ Browser / external MCP client
 
 ETA is dish preparation time plus a distance-derived travel estimate. Saved user coordinates are preferred; otherwise the city centre is used as a fallback. Order status advances on reads through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` at 30-second intervals. Cancellation is allowed before `OUT_FOR_DELIVERY`.
 
+## Agent and policy
+
+`src/lib/tools.ts` is the single tool registry; the MCP endpoint and the LLM agent are
+both generated from it, so their schemas cannot drift. `src/lib/agent.ts` runs the
+tool-calling loop against any OpenAI-compatible provider and falls back to
+`src/lib/genie.ts` when none is configured or a call fails. `src/lib/policy.ts` holds the
+server-side gates (explicit order approval, higher-total approval, durable-vs-temporary
+preferences); they are evaluated per tool call against the user's own current turn, so a
+misbehaving model cannot order or persist anything on its own.
+
+`src/lib/matching.ts` holds the pure matching logic — allergen normalisation,
+eligibility, ETA, and the exact-then-broaden term ladder with protein-class pinning — so
+it is unit-testable without booting Payload.
+
 ## Known limitations
 
-- Genie is currently rule-based rather than LLM-backed, so paraphrase and complex multi-turn coverage are limited.
 - Address geocoding is not implemented; coordinate accuracy depends on the profile.
-- The simulator is read-driven and does not push status updates independently; the browser polls for updates.
+- The SSE stream derives status by re-reading orders every two seconds rather than from a
+  push from the simulator, so a transition surfaces within about two seconds rather than
+  instantly.
+- The LLM path has been verified against a scripted mock provider only; no real provider
+  run has been performed in this repository.
+- Broadening matches on dish, cuisine and restaurant name together, so a request naming a
+  restaurant that does not exist can broaden to a loosely related dish. It is always
+  disclosed as a non-exact match, but a restaurant-name miss would be better handled by
+  saying the restaurant is unknown.

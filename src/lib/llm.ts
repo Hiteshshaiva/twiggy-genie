@@ -12,11 +12,22 @@ export type ChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; content: string; tool_call_id: string }
 
-export type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
+export type ToolCall = {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
 
-export type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: unknown } }
+export type ToolDefinition = {
+  type: 'function'
+  function: { name: string; description: string; parameters: unknown }
+}
 
-export type Completion = { content: string | null; tool_calls: ToolCall[]; usage?: { prompt_tokens?: number; completion_tokens?: number } }
+export type Completion = {
+  content: string | null
+  tool_calls: ToolCall[]
+  usage?: { prompt_tokens?: number; completion_tokens?: number }
+}
 
 /** Base URLs for providers that are commonly used with this project. */
 const PROVIDER_BASE_URLS: Record<string, string> = {
@@ -36,10 +47,15 @@ export type LlmConfig = { baseUrl: string; model: string; apiKey: string; provid
 export function llmConfig(): LlmConfig | null {
   const provider = (process.env.LLM_PROVIDER ?? 'openai').toLowerCase().trim()
   const apiKey = process.env.LLM_API_KEY ?? ''
-  const baseUrl = (process.env.LLM_BASE_URL ?? PROVIDER_BASE_URLS[provider] ?? PROVIDER_BASE_URLS.openai).replace(/\/$/, '')
+  const baseUrl = (
+    process.env.LLM_BASE_URL ??
+    PROVIDER_BASE_URLS[provider] ??
+    PROVIDER_BASE_URLS.openai
+  ).replace(/\/$/, '')
   const model = process.env.LLM_MODEL ?? ''
   // Ollama and other local runtimes need no key, everything else does.
-  const keyless = provider === 'ollama' || /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(baseUrl)
+  const keyless =
+    provider === 'ollama' || /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(baseUrl)
   if (!model || (!apiKey && !keyless)) return null
   return { baseUrl, model, apiKey, provider }
 }
@@ -72,7 +88,9 @@ export async function complete(
       }),
     })
   } catch (error) {
-    throw new LlmError(`LLM request failed: ${error instanceof Error ? error.message : 'unknown transport error'}`)
+    throw new LlmError(
+      `LLM request failed: ${error instanceof Error ? error.message : 'unknown transport error'}`,
+    )
   }
   if (!response.ok) {
     // Never echo the response body: a provider can include request details in it.
@@ -91,15 +109,23 @@ export async function complete(
   if (!message) throw new LlmError('LLM provider returned no choices')
   return {
     content: typeof message.content === 'string' ? message.content : null,
-    tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls.filter(c => c?.function?.name) : [],
+    tool_calls: Array.isArray(message.tool_calls)
+      ? message.tool_calls.filter((c) => c?.function?.name)
+      : [],
     usage: body.usage,
   }
 }
 
 /** Per-1M-token prices, used only to report an estimated cost in evals. */
-export function estimateCostUsd(usage?: { prompt_tokens?: number; completion_tokens?: number }): number {
+export function estimateCostUsd(usage?: {
+  prompt_tokens?: number
+  completion_tokens?: number
+}): number {
   const inputRate = Number(process.env.LLM_PRICE_INPUT_PER_MTOK ?? 0)
   const outputRate = Number(process.env.LLM_PRICE_OUTPUT_PER_MTOK ?? 0)
   if (!usage || (!inputRate && !outputRate)) return 0
-  return ((usage.prompt_tokens ?? 0) * inputRate + (usage.completion_tokens ?? 0) * outputRate) / 1_000_000
+  return (
+    ((usage.prompt_tokens ?? 0) * inputRate + (usage.completion_tokens ?? 0) * outputRate) /
+    1_000_000
+  )
 }
