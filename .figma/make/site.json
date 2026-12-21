@@ -1,0 +1,10 @@
+{
+  "description": "Order food in natural language from any MCP-capable assistant or from Twiggy Genie itself.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
