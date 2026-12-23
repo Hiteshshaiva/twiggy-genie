@@ -159,6 +159,20 @@ test('the dish query is extracted from a sentence, not a keyword list', () => {
   assert.equal(extractDishQuery('order 10 paneer biryanis for the office'), 'paneer biryanis')
 })
 
+test('request verbs never become the dish query', () => {
+  // Regression: these are the five example prompts shown in the UI. Leaving a
+  // verb like "find" in the query searched for a dish called "find", so every
+  // one of them returned nothing.
+  assert.equal(extractDishQuery('Find spicy vegetarian food under 300'), '')
+  assert.equal(extractDishQuery('Show me Jain-friendly restaurants'), '')
+  assert.equal(extractDishQuery('Order my usual meal'), '')
+  assert.equal(extractDishQuery('Find something without peanuts'), '')
+  assert.equal(extractDishQuery('Show meals that arrive within 30 minutes'), '')
+  // A real dish still survives alongside a verb.
+  assert.equal(extractDishQuery('find me a masala dosa'), 'masala dosa')
+  assert.equal(extractDishQuery('show me biryani'), 'biryani')
+})
+
 test('constraint clauses are stripped out of the dish query', () => {
   assert.equal(extractDishQuery('something spicy under 300, no peanuts, I am vegetarian'), '')
   assert.equal(extractDishQuery('masala dosa under 300 that arrives in 30 minutes'), 'masala dosa')
