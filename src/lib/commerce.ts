@@ -425,6 +425,12 @@ type SearchOptions = {
   prefs?: StoredPreferences | null
   term?: string
   vegClass?: 'veg' | 'egg' | 'nonveg'
+  /**
+   * Which text the query is matched against. Tried narrowest first, so a query
+   * like "biryani" is satisfied by an actual biryani dish before a restaurant
+   * merely called "Biryani Express" that serves something else entirely.
+   */
+  scope?: 'dish' | 'cuisine' | 'restaurant' | 'any'
 }
 
 export async function search(
@@ -434,6 +440,24 @@ export async function search(
   prefs?: StoredPreferences | null,
 ) {
   return searchOnce(withPreferences(a, prefs), u, { browse })
+}
+
+/** Does this dish satisfy the query, under the requested matching scope? */
+function matchesQuery(
+  r: Pick<Restaurant, 'name' | 'cuisine'>,
+  dishName: string,
+  q: string,
+  scope: SearchOptions['scope'] = 'dish',
+): boolean {
+  const haystack =
+    scope === 'dish'
+      ? dishName
+      : scope === 'cuisine'
+        ? r.cuisine
+        : scope === 'restaurant'
+          ? r.name
+          : `${r.name} ${r.cuisine} ${dishName}`
+  return haystack.toLowerCase().includes(q)
 }
 
 async function searchOnce(
@@ -472,7 +496,7 @@ async function searchOnce(
         .map((d) => dish(r, d, u))
         .filter(
           (d) =>
-            (!q || `${r.name} ${r.cuisine} ${d.name}`.toLowerCase().includes(q)) &&
+            (!q || matchesQuery(r, d.name, q, options.scope)) &&
             d.price <= num(a.max_price, Infinity) &&
             d.eta <= num(a.max_eta_minutes, Infinity) &&
             d.spice >= num(a.min_spice, 0) &&
@@ -525,16 +549,39 @@ export async function searchWithFallback(
   const applied_preferences = prepared.__applied_preferences as string[] | undefined
   delete prepared.__applied_preferences
   const requested = String(prepared.query ?? '').trim()
-  const base = await searchOnce(prepared, u, { prefs })
+  // Dish names first, then restaurant and cuisine text.
+  const base = await searchOnce(prepared, u, { prefs, scope: 'dish' })
   if (base.restaurants.length || !requested)
     return { ...base, broadened: false, ...(applied_preferences ? { applied_preferences } : {}) }
+  // A cuisine match is still what the user asked for ("chinese", "desserts").
+  const byCuisine = await searchOnce(prepared, u, { prefs, scope: 'cuisine' })
+  if (byCuisine.restaurants.length)
+    return {
+      ...byCuisine,
+      broadened: false,
+      ...(applied_preferences ? { applied_preferences } : {}),
+    }
+  // A restaurant-name match is not: nothing on the menu is called this, so say so.
+  const byRestaurant = await searchOnce(prepared, u, { prefs, scope: 'restaurant' })
+  if (byRestaurant.restaurants.length)
+    return {
+      ...byRestaurant,
+      broadened: true,
+      requested_term: requested,
+      matched_term: requested,
+      ...(applied_preferences ? { applied_preferences } : {}),
+      note: `Nothing on the menus here is called "${requested}" within your constraints. These places match that name, so here is what they do have.`,
+    }
 
   const vegClass = proteinClass(requested)
   const terms = broadeningTerms(requested)
   const tried = [terms[0]]
   for (const term of terms.slice(1)) {
     tried.push(term)
-    const attempt = await searchOnce(prepared, u, { prefs, term, vegClass })
+    const byDish = await searchOnce(prepared, u, { prefs, term, vegClass, scope: 'dish' })
+    const attempt = byDish.restaurants.length
+      ? byDish
+      : await searchOnce(prepared, u, { prefs, term, vegClass, scope: 'any' })
     if (attempt.restaurants.length) {
       return {
         ...attempt,

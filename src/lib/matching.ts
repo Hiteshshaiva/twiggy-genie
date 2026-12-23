@@ -230,3 +230,102 @@ export function broadeningTerms(phrase: string): string[] {
   const ordered = [...words.filter((w) => !isProtein(w)), ...words.filter(isProtein)]
   return [...new Set([exact, ...ordered])]
 }
+
+/* ------------------------------------------------------------------ *
+ * Turning a sentence into a dish query
+ * ------------------------------------------------------------------ */
+
+/**
+ * Words that express a constraint, or name a meal in general, rather than
+ * naming a dish. "dinner" and "food" must not become a search term: no dish is
+ * called either, and treating them as one would hide the whole catalogue.
+ */
+const CONSTRAINT_WORDS = new Set([
+  'food',
+  'foods',
+  'meal',
+  'meals',
+  'dinner',
+  'lunch',
+  'breakfast',
+  'brunch',
+  'supper',
+  'snack',
+  'snacks',
+  'dish',
+  'dishes',
+  'eat',
+  'eating',
+  'hungry',
+  'craving',
+  'crave',
+  'light',
+  'heavy',
+  'healthy',
+  'tasty',
+  'delicious',
+  'yummy',
+  'treat',
+  'bite',
+  'items',
+  'item',
+  'stuff',
+  'veg',
+  'vegetarian',
+  'nonveg',
+  'non',
+  'jain',
+  'eggetarian',
+  'allergic',
+  'allergy',
+  'allergies',
+  'peanut',
+  'peanuts',
+  'dairy',
+  'milk',
+  'gluten',
+  'wheat',
+  'soy',
+  'shellfish',
+  'treenut',
+  'spicy',
+  'mild',
+  'hot',
+  'cheap',
+  'budget',
+  'quick',
+  'fast',
+  'soon',
+  'rupees',
+  'rs',
+])
+
+/**
+ * Strip the constraint clauses out of a request and keep what is left as the
+ * dish query.
+ *
+ * The constraints (budget, timing, diet, allergens, quantity) are parsed
+ * separately and applied as filters, so whatever remains is the food itself.
+ * Deriving it this way means any dish in the catalogue works — there is no list
+ * of known dish names to fall behind the dataset.
+ */
+export function extractDishQuery(text: string): string {
+  const cleaned = text
+    .toLowerCase()
+    .replace(
+      /(?:under|below|up to|upto|budget(?: of)?|less than|within)\s*(?:₹|rs\.?\s*)?\s*\d[\d,]*/g,
+      ' ',
+    )
+    .replace(/\d+\s*(?:minutes|minute|mins|min)\b/g, ' ')
+    .replace(/\b(?:order|get|bring|send)\s+\d+\b/g, ' ')
+    .replace(/\bfor\s+(?:two|three|four|me|us|the office)\b/g, ' ')
+    .replace(/\b(?:no|without|avoid|skip)\s+[a-z_]+s?\b/g, ' ')
+    .replace(/\ballergic\s+to\s+[a-z_,\s]+/g, ' ')
+    .replace(/\bi(?:'| a)?m\s+(?:a\s+)?(?:veg|vegetarian|jain|eggetarian|non[- ]?veg)\b/g, ' ')
+    .replace(/\b(?:arrives?|delivered|delivery)\b/g, ' ')
+    .replace(/[^a-z\s]/g, ' ')
+  const words = cleaned
+    .split(/\s+/)
+    .filter((word) => word.length > 2 && !STOPWORDS.has(word) && !CONSTRAINT_WORDS.has(word))
+  return words.join(' ').trim()
+}

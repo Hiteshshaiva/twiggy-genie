@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   broadeningTerms,
+  extractDishQuery,
   eligible,
   entryAllergens,
   etaFor,
@@ -147,4 +148,26 @@ test('charges add delivery and tax without changing the food subtotal', () => {
   assert.equal(cart.subtotal, 400, 'guardrails are judged on the food subtotal')
   assert.ok(cart.delivery_fee > 0)
   assert.equal(cart.grand_total, cart.subtotal + cart.delivery_fee + cart.taxes)
+})
+
+test('the dish query is extracted from a sentence, not a keyword list', () => {
+  // Any dish in the catalogue must work, including ones no list would contain.
+  assert.equal(extractDishQuery('idli'), 'idli')
+  assert.equal(extractDishQuery('idli please'), 'idli')
+  assert.equal(extractDishQuery('i want idli'), 'idli')
+  assert.equal(extractDishQuery('gulab jamun'), 'gulab jamun')
+  assert.equal(extractDishQuery('order 10 paneer biryanis for the office'), 'paneer biryanis')
+})
+
+test('constraint clauses are stripped out of the dish query', () => {
+  assert.equal(extractDishQuery('something spicy under 300, no peanuts, I am vegetarian'), '')
+  assert.equal(extractDishQuery('masala dosa under 300 that arrives in 30 minutes'), 'masala dosa')
+  assert.equal(extractDishQuery('chicken biryani for two'), 'chicken biryani')
+  assert.equal(extractDishQuery('hi'), '')
+  // Generic meal words must not become a search term, or they would hide the
+  // entire catalogue behind a query no dish can match.
+  assert.equal(extractDishQuery('I am hungry'), '')
+  assert.equal(extractDishQuery('something for dinner'), '')
+  assert.equal(extractDishQuery('a light lunch'), '')
+  assert.equal(extractDishQuery('chinese food'), 'chinese')
 })

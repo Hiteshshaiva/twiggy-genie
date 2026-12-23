@@ -162,6 +162,22 @@ restrained shadows. Shared class tokens live in `src/lib/ui.ts` so every page st
 - Price and total are always computed server-side; a client-submitted total is never trusted.
 - Confirmation IDs are random, single-use, five-minute, bound to one user and to a cart snapshot.
 
+## How a request becomes a search
+
+The constraints in a request (budget, delivery time, diet, allergens, quantity, spice) are parsed
+out and applied as filters; **whatever is left is the dish query**. There is no list of known dish
+names, so every dish in the catalogue works — "idli", "gulab jamun" and "medu vada" are found the
+same way "dosa" is. Generic meal words ("food", "dinner", "a light lunch") are not treated as a
+dish, because no dish is called that and searching for one would hide the whole catalogue.
+
+The query is then matched narrowest-first:
+
+1. **Dish name.** An actual biryani beats a restaurant merely called "Biryani Express".
+2. **Cuisine.** Still what the user asked for, so it is not flagged.
+3. **Restaurant name**, flagged as `broadened` with a note, because nothing on the menu is
+   actually called that.
+4. **Broadened keywords**, pinned to the same vegetarian/non-vegetarian class.
+
 ## Charges
 
 `preview_order`, `view_cart` and orders return `subtotal`, `delivery_fee`, `taxes` and
@@ -213,7 +229,7 @@ Run on 2026-12-23 against a local instance (Node 24.22.3, SQLite, seeded dataset
 | Average latency                  | 879 ms                                       |
 | Model cost                       | $0                                           |
 
-Unit tests: 14/14 pass (`pnpm test`). Integration tests: 18/18 pass
+Unit tests: 16/16 pass (`pnpm test`). Integration tests: 18/18 pass
 (`pnpm test:integration`). MCP SDK smoke test passes: the eight required tools plus the
 three preference tools, all with input and output schemas, 401 without a bearer token,
 per-user cart isolation, high-total gating, replayed and stale confirmations rejected,

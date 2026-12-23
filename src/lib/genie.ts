@@ -6,6 +6,7 @@ import {
   tool,
   type AppUser,
 } from './commerce'
+import { extractDishQuery } from './matching'
 
 export async function genie(
   a: Record<string, unknown>,
@@ -146,13 +147,9 @@ export async function genie(
         : undefined
     const maxEta = timing ? Number(timing[1]) : /\bquick\b/.test(text) ? 30 : undefined
     const restaurantName = text.match(/\bfrom (.+? \d+)\b/)?.[1]
-    const query =
-      restaurantName ??
-      text
-        .match(
-          /\b(chicken biryani|paneer biryani|prawn curry|egg fried rice|biryani|dosa|paneer|pizza|burger|chinese|desserts?)s?\b/,
-        )?.[1]
-        ?.replace(/^desserts?$/, 'Desserts')
+    // Whatever is left once the constraints are parsed out is the food itself,
+    // so any dish in the catalogue works rather than a fixed keyword list.
+    const query = restaurantName ?? (extractDishQuery(text) || undefined)
     const minSpice = /\bspicy\b/.test(text) && !/\bless spicy\b/.test(text) ? 4 : 0
     if (
       !query &&
