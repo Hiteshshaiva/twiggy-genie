@@ -19,6 +19,7 @@ import { llmEnabled } from '@/lib/llm'
 export async function POST(request: Request) {
   const limited = rateLimited(request, 'genie', Number(process.env.RATE_LIMIT_GENIE ?? 600), 60)
   if (limited) return limited
+  let action: unknown
   try {
     if (
       request.headers.get('sec-fetch-site') === 'cross-site' ||
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
     )
       return Response.json({ error: 'Expected a same-site JSON request.' }, { status: 403 })
     const a = await request.json()
+    action = a?.action
     if (!a || typeof a !== 'object' || Array.isArray(a))
       return Response.json({ error: 'Expected a JSON object.' }, { status: 400 })
     if (a.action === 'logout') {
@@ -155,6 +157,12 @@ export async function POST(request: Request) {
       return fail('Unknown action.')
     return Response.json(await tool(a.action, a, user))
   } catch (e) {
+    // A CommerceError is an expected, user-facing refusal. Anything else is a
+    // real fault: log it server-side so it is diagnosable, and return an opaque
+    // message so internals are never exposed to the client.
+    if (!(e instanceof CommerceError) && !(e instanceof SyntaxError)) {
+      console.error('[genie] unhandled error on action', JSON.stringify(action ?? 'unknown'), e)
+    }
     return Response.json(
       {
         error:
