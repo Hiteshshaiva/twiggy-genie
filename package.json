@@ -17,7 +17,8 @@
     "test": "node --import tsx --test tests/unit.test.ts",
     "test:integration": "node --test tests/integration.test.mjs",
     "mock-llm": "node tests/mock-llm.mjs",
-    "lint": "oxfmt --check src scripts tests"
+    "lint": "oxfmt --check src scripts tests",
+    "doctor": "node scripts/doctor.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

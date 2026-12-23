@@ -147,6 +147,18 @@ tool result and has to ask the user instead.
 Visual language: Twiggy green on warm cream, deep charcoal text, Lucide icons, rounded cards with
 restrained shadows. Shared class tokens live in `src/lib/ui.ts` so every page stays consistent.
 
+## Diagnosing a local install
+
+```bash
+curl http://localhost:3000/api/health
+```
+
+Reports the database adapter, whether it is readable **and writable**, whether the dataset is
+seeded, and whether an LLM provider is configured, plus the engine that will actually answer. No
+secrets are returned, only booleans and non-sensitive identifiers. Use it when the UI reports
+"No restaurants match" (not seeded), a cart write fails (not writable), or the chat badge still says
+"Rule-based fallback" (no provider configured).
+
 ## Security
 
 - **Bearer tokens are opaque and hashed at rest.** `/api/eval/token` returns a `twg_`-prefixed
