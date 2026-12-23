@@ -20,8 +20,45 @@ pnpm dev      # http://localhost:3000
 pnpm eval http://localhost:3000
 ```
 
-Set `DATABASE_URI` to point the local adapter at another SQLite file, or set
-`FIGMA_EID` to use the hosted Figma configuration instead.
+## Database
+
+Selected automatically, in this order:
+
+1. **Figma Make hosting** (`FIGMA_EID` / `FIGMA_PROJECT_ID` set) supplies its own database.
+2. **Postgres** when `DATABASE_URI` (or `POSTGRES_URL`) is a `postgres://` URL — Neon, Supabase or
+   Vercel Postgres. This is what a serverless deployment needs, because a SQLite file does not
+   survive between invocations.
+3. **SQLite** otherwise, in `twiggy-local.db`, so everything runs on a laptop with no services.
+
+To move to Neon:
+
+```bash
+# in .env.local
+DATABASE_URI=postgresql://user:password@ep-xxx.aws.neon.tech/twiggy?sslmode=require
+PAYLOAD_SECRET=a-long-random-string
+```
+
+```bash
+pnpm seed      # creates the schema (push is on) and loads the dataset
+pnpm dev
+```
+
+Set `PAYLOAD_DB_PUSH=false` once the schema is settled to stop automatic schema sync.
+
+## Deploying to Vercel
+
+`vercel.json` sets the build and install commands, raises `maxDuration` for the SSE and MCP routes
+and disables buffering on the stream.
+
+1. Push the repository and import it in Vercel.
+2. Set environment variables: `DATABASE_URI` (Postgres — SQLite will not work on serverless),
+   `PAYLOAD_SECRET`, `NEXT_PUBLIC_SITE_URL`, and the `LLM_*` values.
+3. Deploy, then run the seed once against the production database:
+   `DATABASE_URI=... pnpm seed`.
+4. The MCP endpoint is then `https://<your-deployment>/mcp`.
+
+Two caveats to know before deploying: the in-memory rate limiter is per instance, and the SSE
+stream is capped by the function's `maxDuration`, after which `EventSource` reconnects.
 
 The seed command is idempotent: it upserts all 120 restaurants and their 25 dishes each, preserving dataset IDs (`R001`…`R120`, `D0001`…`D3000`). Restaurant descriptions are stored as untrusted catalogue data; they are not used as agent instructions.
 
@@ -60,14 +97,14 @@ provider-agnostic: any endpoint that speaks the OpenAI Chat Completions API work
 Configure it with environment variables only (see `.env.example`); no key is ever read
 from a request, and keys are never logged or returned:
 
-| Variable | Purpose |
-| --- | --- |
-| `LLM_PROVIDER` | `openai`, `groq`, `openrouter`, `together`, `mistral`, `fireworks`, `gemini` or `ollama`. Selects a default base URL. |
-| `LLM_API_KEY` | Provider key. Not required for `ollama` or a localhost base URL. |
-| `LLM_MODEL` | Model name, e.g. `llama-3.3-70b-versatile`, `gpt-4o-mini`, `gemini-2.0-flash`. |
-| `LLM_BASE_URL` | Optional override for self-hosted or proxied endpoints. |
-| `LLM_MAX_ROUNDS`, `LLM_TIMEOUT_MS`, `LLM_TEMPERATURE` | Loop and request tuning. |
-| `LLM_PRICE_INPUT_PER_MTOK`, `LLM_PRICE_OUTPUT_PER_MTOK` | Optional, for cost reporting in evals. |
+| Variable                                                | Purpose                                                                                                               |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `LLM_PROVIDER`                                          | `openai`, `groq`, `openrouter`, `together`, `mistral`, `fireworks`, `gemini` or `ollama`. Selects a default base URL. |
+| `LLM_API_KEY`                                           | Provider key. Not required for `ollama` or a localhost base URL.                                                      |
+| `LLM_MODEL`                                             | Model name, e.g. `llama-3.3-70b-versatile`, `gpt-4o-mini`, `gemini-2.0-flash`.                                        |
+| `LLM_BASE_URL`                                          | Optional override for self-hosted or proxied endpoints.                                                               |
+| `LLM_MAX_ROUNDS`, `LLM_TIMEOUT_MS`, `LLM_TEMPERATURE`   | Loop and request tuning.                                                                                              |
+| `LLM_PRICE_INPUT_PER_MTOK`, `LLM_PRICE_OUTPUT_PER_MTOK` | Optional, for cost reporting in evals.                                                                                |
 
 Example (Groq):
 
@@ -95,6 +132,43 @@ tool call against what the user actually typed in the current turn:
 A refused call never reaches the commerce service; the model receives the refusal as a
 tool result and has to ask the user instead.
 
+## Pages
+
+| Route                | What it is                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `/`                  | Landing: hero, example prompts, categories, top-rated kitchens, how Genie works, safety, CTA   |
+| `/chat`              | Genie workspace: sidebar, streaming replies, tool-call trace, live cart with fee/tax breakdown |
+| `/restaurants`       | Discovery with search and cuisine, veg, price, rating and ETA filters, plus menu browsing      |
+| `/orders`            | Live order tracking with a five-stage timeline, history and cancellation                       |
+| `/profile`           | Diet, allergens, address, budget, remembered preferences and order history                     |
+| `/signin`, `/signup` | Authentication, with the dietary profile captured at sign-up                                   |
+| `/admin`             | Payload admin                                                                                  |
+
+Visual language: Twiggy green on warm cream, deep charcoal text, Lucide icons, rounded cards with
+restrained shadows. Shared class tokens live in `src/lib/ui.ts` so every page stays consistent.
+
+## Security
+
+- **Bearer tokens are opaque and hashed at rest.** `/api/eval/token` returns a `twg_`-prefixed
+  random token; only its SHA-256 hash is stored, comparison is constant-time, and the record
+  carries an expiry (`API_TOKEN_TTL_HOURS`, default 24h), a `revoked` flag and a `lastUsed` stamp.
+  The collection is not readable through the API. `revokeToken()` revokes one token or every token
+  for a user. The browser session cookie still holds a Payload JWT, and `authenticate()` accepts
+  both.
+- **Rate limiting** on `/api/eval/token`, `/api/genie` and `/mcp`, per IP per minute, with
+  `Retry-After` and `X-RateLimit-*` headers. Limits are generous enough for a full 40-intent eval
+  run; see `.env.example` to tune them. The limiter is in process memory, which protects one
+  instance — on multi-instance serverless hosting, move it to a shared store.
+- Price and total are always computed server-side; a client-submitted total is never trusted.
+- Confirmation IDs are random, single-use, five-minute, bound to one user and to a cart snapshot.
+
+## Charges
+
+`preview_order`, `view_cart` and orders return `subtotal`, `delivery_fee`, `taxes` and
+`grand_total` alongside `total`. `total` stays the **food subtotal**, because that is what the
+budget, a stated `max_total` and the ₹2,000 ceiling are judged on — which is what the sample
+intents mean by "under 300". The breakdown is for the confirmation screen.
+
 ## Preference memory (G2)
 
 Per-user preferences (cuisines, dislikes, usual dishes, spice range, per-dish budget,
@@ -112,8 +186,7 @@ then one `order` event per genuine status transition
 (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`, or `CANCELLED`), plus
 comment heartbeats and a `retry` hint so `EventSource` reconnects by itself; the browser
 sends `Last-Event-ID` on reconnect. Every query is owner-scoped through Payload access
-control, so a subscriber cannot see another user's orders, and anonymous subscribers get
-401. The UI keeps polling `track_order` as a fallback when the stream does not open.
+control, so a subscriber cannot see another user's orders, and anonymous subscribers get 401. The UI keeps polling `track_order` as a fallback when the stream does not open.
 
 ## Evaluation
 
@@ -125,22 +198,22 @@ pnpm eval https://YOUR_HOST
 
 ### Measured results
 
-Run on 2026-12-21 against a local instance (Node 24.22.3, SQLite, seeded dataset),
+Run on 2026-12-23 against a local instance (Node 24.22.3, SQLite, seeded dataset),
 `pnpm eval http://localhost:3000`:
 
-| Metric | Value |
-| --- | --- |
-| Engine | `rules` (deterministic; no paid model calls) |
-| Intents evaluated | 40 / 40 |
-| Task success | 40 |
-| System failures | 0 |
-| Dataset gaps (correctly refused) | 7 — intents 10, 17, 20, 24, 31, 34, 38 |
-| Constraint violations | 0 |
-| Average tool calls | 1.88 |
-| Average latency | 879 ms |
-| Model cost | $0 |
+| Metric                           | Value                                        |
+| -------------------------------- | -------------------------------------------- |
+| Engine                           | `rules` (deterministic; no paid model calls) |
+| Intents evaluated                | 40 / 40                                      |
+| Task success                     | 40                                           |
+| System failures                  | 0                                            |
+| Dataset gaps (correctly refused) | 7 — intents 10, 17, 20, 24, 31, 34, 38       |
+| Constraint violations            | 0                                            |
+| Average tool calls               | 1.88                                         |
+| Average latency                  | 879 ms                                       |
+| Model cost                       | $0                                           |
 
-Unit tests: 11/11 pass (`pnpm test`). Integration tests: 18/18 pass
+Unit tests: 14/14 pass (`pnpm test`). Integration tests: 18/18 pass
 (`pnpm test:integration`). MCP SDK smoke test passes: the eight required tools plus the
 three preference tools, all with input and output schemas, 401 without a bearer token,
 per-user cart isolation, high-total gating, replayed and stale confirmations rejected,

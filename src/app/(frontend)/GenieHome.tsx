@@ -42,7 +42,8 @@ type Preferences = {
   notes?: string | null
 }
 type TrackedOrder = { order_id: string; status: string; total?: number }
-type Reply = {
+type Charges = { subtotal?: number; delivery_fee?: number; taxes?: number; grand_total?: number }
+type Reply = Charges & {
   error?: string
   restaurants?: Restaurant[]
   items?: Line[]
@@ -61,7 +62,13 @@ type Reply = {
 }
 const spiceLabels = ['0 · none', '1', '2', '3', '4', '5 · fiery']
 const cities = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune']
-const prompts = ['Spicy veg under ₹300', 'Something quick', 'Biryani, no peanuts']
+const prompts = [
+  'Find spicy vegetarian food under ₹300',
+  'Show me Jain-friendly restaurants',
+  'Order my usual meal',
+  'Find something without peanuts',
+  'Show meals that arrive within 30 minutes',
+]
 const filters = [
   'All cuisines',
   'North Indian',
@@ -169,7 +176,7 @@ async function streamChat(
   }
 }
 
-export default function HomePage() {
+export default function HomePage({ initialPrompt = '' }: { initialPrompt?: string }) {
   const [city, setCity] = useState('Bengaluru')
   const [filter, setFilter] = useState(filters[0])
   const [search, setSearch] = useState('')
@@ -182,9 +189,10 @@ export default function HomePage() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [items, setItems] = useState<Line[]>([])
   const [total, setTotal] = useState(0)
+  const [charges, setCharges] = useState<Charges>({})
   const [authMode, setAuthMode] = useState('login')
   const [notice, setNotice] = useState('')
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(initialPrompt)
   const [messages, setMessages] = useState<{ user?: boolean; text: string; trace?: string[] }[]>([])
   const [busy, setBusy] = useState(false)
   const [liveTrace, setLiveTrace] = useState<string[]>([])
@@ -202,6 +210,12 @@ export default function HomePage() {
     if (result.items && !result.order_id) {
       setItems(result.items)
       setTotal(result.total ?? 0)
+      setCharges({
+        subtotal: result.subtotal,
+        delivery_fee: result.delivery_fee,
+        taxes: result.taxes,
+        grand_total: result.grand_total,
+      })
     }
     if (result.user !== undefined) {
       setProfile(result.user)
@@ -829,7 +843,28 @@ export default function HomePage() {
             ))}
             {!!items.length && (
               <>
-                <p className="font-extrabold">Total · ₹{total}</p>
+                <div className="grid gap-1 border-t border-[#eee3da] pt-2 text-sm">
+                  <p className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span>₹{charges.subtotal ?? total}</span>
+                  </p>
+                  <p className="flex justify-between">
+                    <span>Delivery fee</span>
+                    <span>₹{charges.delivery_fee ?? 0}</span>
+                  </p>
+                  <p className="flex justify-between">
+                    <span>Taxes</span>
+                    <span>₹{charges.taxes ?? 0}</span>
+                  </p>
+                  <p className="flex justify-between font-extrabold">
+                    <span>Total payable</span>
+                    <span>₹{charges.grand_total ?? total}</span>
+                  </p>
+                  <p className="text-xs text-[#66574d]">
+                    Diet and allergen checks are applied to every line. Budget limits are judged on
+                    the ₹{charges.subtotal ?? total} food subtotal.
+                  </p>
+                </div>
                 {confirmation ? (
                   <>
                     <p>

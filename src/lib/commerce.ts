@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { getPayload } from 'payload'
 import config from '@/payload.config'
 import type { Order, Preference, Restaurant, User } from '@/payload-types'
 import { cities, commerceContext, diets } from '@/collections/Commerce'
+import { charges } from './charges'
 import {
   broadeningTerms,
   entryAllergens,
@@ -14,6 +15,7 @@ import {
 } from './matching'
 
 export { normalize, eligible, broadeningTerms, proteinClass } from './matching'
+export { charges, DELIVERY_FEE, TAX_RATE } from './charges'
 
 export const database = () => getPayload({ config })
 export class CommerceError extends Error {}
@@ -69,8 +71,110 @@ export const profileView = (u: User) => ({
   allergens: (u.allergens ?? []).map((a) => a.name),
 })
 export type AppUser = User & { collection: 'users' }
+
+/* ---------------- bearer tokens (hashed at rest, revocable) ---------------- */
+
+export const TOKEN_PREFIX = 'twg_'
+const hashToken = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex')
+const sameHash = (a: string, b: string) => {
+  const x = Buffer.from(a),
+    y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+/** Mint an opaque bearer token. Only its SHA-256 hash is stored. */
+export async function issueToken(
+  owner: User,
+  label = 'api',
+  ttlHours = Number(process.env.API_TOKEN_TTL_HOURS ?? 24),
+) {
+  const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+  const expires = new Date(Date.now() + ttlHours * 3_600_000).toISOString()
+  await (
+    await database()
+  ).create({
+    collection: 'api-tokens',
+    overrideAccess: true,
+    depth: 0,
+    data: { hash: hashToken(token), owner: owner.id, label, expires, revoked: false },
+  })
+  return { token, expires }
+}
+
+/** Revoke one token, or every token belonging to a user. */
+export async function revokeToken(token?: string, owner?: User) {
+  const db = await database()
+  if (token) {
+    const { docs } = await db.find({
+      collection: 'api-tokens',
+      overrideAccess: true,
+      depth: 0,
+      limit: 1,
+      where: { hash: { equals: hashToken(token) } },
+    })
+    if (!docs[0]) return false
+    await db.update({
+      collection: 'api-tokens',
+      overrideAccess: true,
+      id: docs[0].id,
+      data: { revoked: true },
+    })
+    return true
+  }
+  if (owner) {
+    const { docs } = await db.update({
+      collection: 'api-tokens',
+      overrideAccess: true,
+      where: { owner: { equals: owner.id } },
+      data: { revoked: true },
+    })
+    return docs.length > 0
+  }
+  return false
+}
+
+async function userFromApiToken(token: string): Promise<AppUser | null> {
+  const db = await database()
+  const { docs } = await db.find({
+    collection: 'api-tokens',
+    overrideAccess: true,
+    depth: 0,
+    limit: 1,
+    where: { hash: { equals: hashToken(token) } },
+  })
+  const record = docs[0]
+  if (!record || !sameHash(record.hash, hashToken(token))) return null
+  if (record.revoked || !record.expires || Date.parse(record.expires) <= Date.now()) return null
+  const ownerId = typeof record.owner === 'object' && record.owner ? record.owner.id : record.owner
+  const user = await db
+    .findByID({
+      collection: 'users',
+      overrideAccess: true,
+      depth: 0,
+      id: ownerId as string | number,
+    })
+    .catch(() => null)
+  if (!user) return null
+  // Best-effort activity stamp; a failure here must never block a request.
+  void db
+    .update({
+      collection: 'api-tokens',
+      overrideAccess: true,
+      id: record.id,
+      data: { lastUsed: new Date().toISOString() },
+    })
+    .catch(() => {})
+  return { ...user, collection: 'users' } as AppUser
+}
+
+/**
+ * Resolve a bearer token. Opaque API tokens (twg_...) are looked up by hash;
+ * anything else is treated as a Payload JWT, which is what the browser session
+ * cookie holds.
+ */
 export async function authenticate(token?: string | null): Promise<AppUser | null> {
   if (!token) return null
+  if (token.startsWith(TOKEN_PREFIX)) return userFromApiToken(token).catch(() => null)
   const { user } = await (
     await database()
   ).auth({ headers: new Headers({ Authorization: `JWT ${token}` }) })
@@ -480,6 +584,7 @@ const orderView = (o: Order) => ({
   status: orderStatus(o),
   items: o.items,
   total: o.total,
+  ...charges(o.total),
 })
 export const orderEvent = (o: Order) => ({
   order_id: String(o.id),
@@ -583,7 +688,7 @@ export async function tool(name: string, a: Record<string, unknown>, u: AppUser)
     })
   if (name === 'view_cart') {
     const items = validate(selection, false)
-    return { items, total: sum(items) }
+    return { items, total: sum(items), ...charges(sum(items)) }
   }
   if (name === 'add_to_cart' || name === 'edit_cart') {
     const dish_id = id(a.dish_id, /^D\d{4}$/),
@@ -632,7 +737,7 @@ export async function tool(name: string, a: Record<string, unknown>, u: AppUser)
         data: { items: next, confirmation: null, expires: null, signature: null },
       })
     else await db.create({ collection: 'carts', ...options, data: { owner: u.id, items: next } })
-    return { items, total: sum(items) }
+    return { items, total: sum(items), ...charges(sum(items)) }
   }
   if (!c || !selection.length) return fail('Add something to your cart first.')
   const items = validate(selection, true),
@@ -657,7 +762,14 @@ export async function tool(name: string, a: Record<string, unknown>, u: AppUser)
       id: c.id,
       data: { confirmation: confirmation_id, expires: expires_at, signature },
     })
-    return { items, total, confirmation_id, expires_at, needs_extra_confirmation: total > 2000 }
+    return {
+      items,
+      total,
+      ...charges(total),
+      confirmation_id,
+      expires_at,
+      needs_extra_confirmation: total > 2000,
+    }
   }
   if (name === 'place_order') {
     if (

@@ -3,6 +3,7 @@ import { buildFigmaConfig } from '@payloadcms/figma'
 import { mcpPlugin } from '@payloadcms/plugin-mcp'
 import { en as adminLanguage } from '@payloadcms/translations/languages/en'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
+import { postgresAdapter } from '@payloadcms/db-postgres'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { buildConfig } from 'payload'
 import { fileURLToPath } from 'url'
@@ -10,12 +11,23 @@ import { Admins } from './collections/Admins'
 import { Media } from './collections/Media'
 import { Folders } from './collections/Folders'
 import { Tags } from './collections/Tags'
-import { Carts, Orders, Preferences, Restaurants, Users } from './collections/Commerce'
+import { ApiTokens, Carts, Orders, Preferences, Restaurants, Users } from './collections/Commerce'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
-const collections = [Admins, Media, Folders, Tags, Users, Restaurants, Orders, Carts, Preferences]
+const collections = [
+  Admins,
+  Media,
+  Folders,
+  Tags,
+  Users,
+  Restaurants,
+  Orders,
+  Carts,
+  Preferences,
+  ApiTokens,
+]
 
 const shared = {
   admin: {
@@ -42,11 +54,18 @@ const shared = {
 }
 
 /**
- * On Figma Make the database and storage come from the hosting environment.
- * Locally (no FIGMA_EID) fall back to a file-backed SQLite database so the
- * commerce API, MCP endpoint, seed and eval can all be run and verified.
+ * Database selection, in order:
+ *
+ * 1. Figma Make hosting supplies its own database and storage.
+ * 2. A Postgres DATABASE_URI (Neon, Supabase, Vercel Postgres) uses Postgres.
+ *    This is what a serverless deployment needs, because a SQLite file does not
+ *    survive between serverless invocations.
+ * 3. Otherwise a file-backed SQLite database, so the commerce API, MCP
+ *    endpoint, seed and eval all run on a laptop with no services at all.
  */
 const isFigmaEnvironment = Boolean(process.env.FIGMA_EID || process.env.FIGMA_PROJECT_ID)
+const databaseUri = process.env.DATABASE_URI ?? process.env.POSTGRES_URL ?? ''
+const isPostgres = /^postgres(ql)?:\/\//.test(databaseUri)
 
 export default isFigmaEnvironment
   ? buildFigmaConfig({

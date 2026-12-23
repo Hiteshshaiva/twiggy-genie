@@ -3,8 +3,11 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { authenticate, CommerceError, tool } from '@/lib/commerce'
 import { toolRegistry as tools } from '@/lib/tools'
+import { rateLimited } from '@/lib/rate-limit'
 
 export async function POST(request: Request) {
+  const limited = rateLimited(request, 'mcp', Number(process.env.RATE_LIMIT_MCP ?? 600), 60)
+  if (limited) return limited
   const origin = request.headers.get('origin')
   const host = process.env.NEXT_PUBLIC_SITE_URL
   if (

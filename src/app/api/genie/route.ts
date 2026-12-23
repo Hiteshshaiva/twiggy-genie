@@ -13,9 +13,12 @@ import {
 } from '@/lib/commerce'
 import { genie } from '@/lib/genie'
 import { runAgent, sanitizeHistory } from '@/lib/agent'
+import { rateLimited } from '@/lib/rate-limit'
 import { llmEnabled } from '@/lib/llm'
 
 export async function POST(request: Request) {
+  const limited = rateLimited(request, 'genie', Number(process.env.RATE_LIMIT_GENIE ?? 600), 60)
+  if (limited) return limited
   try {
     if (
       request.headers.get('sec-fetch-site') === 'cross-site' ||

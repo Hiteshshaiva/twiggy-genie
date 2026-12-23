@@ -47,9 +47,30 @@ misbehaving model cannot order or persist anything on its own.
 eligibility, ETA, and the exact-then-broaden term ladder with protein-class pinning — so
 it is unit-testable without booting Payload.
 
+## Frontend
+
+Seven routes under `src/app/(frontend)`: landing, chat workspace, discovery, orders, profile and
+the two auth pages. Shared chrome is `src/components/SiteChrome.tsx` (nav + footer); feature panels
+are `Discovery`, `OrdersBoard`, `ProfilePanel` and `AuthForm`; shared class tokens are in
+`src/lib/ui.ts`. Server components fetch through Payload directly for the landing page; everything
+interactive goes through the single JSON action endpoint `/api/genie`.
+
+## Token and rate-limit architecture
+
+`src/lib/commerce.ts` issues opaque `twg_` bearer tokens and stores only their SHA-256 hash in the
+`api-tokens` collection, with an expiry, a revoked flag and a last-used stamp; the collection denies
+all API reads. `authenticate()` dispatches on the `twg_` prefix: API tokens are resolved by hash
+with a constant-time comparison, anything else is verified as a Payload JWT (the browser session
+cookie). `src/lib/rate-limit.ts` is a dependency-free fixed-window limiter applied to the eval
+token, Genie and MCP endpoints; it is per process, so a shared store is needed for multi-instance
+hosting.
+
 ## Known limitations
 
-- Address geocoding is not implemented; coordinate accuracy depends on the profile.
+- Address geocoding is not implemented; coordinate accuracy depends on the profile, which accepts
+  optional latitude and longitude.
+- The rate limiter lives in process memory, so on serverless each instance has its own counters.
+- Dish and restaurant photography is not included; cards are typographic.
 - The SSE stream derives status by re-reading orders every two seconds rather than from a
   push from the simulator, so a transition surfaces within about two seconds rather than
   instantly.

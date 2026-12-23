@@ -9,6 +9,8 @@ import {
   proteinClass,
 } from '../src/lib/matching'
 import { gate, sanitizeHistory } from '../src/lib/policy'
+import { clientKey, rateLimit, resetRateLimits } from '../src/lib/rate-limit'
+import { charges } from '../src/lib/charges'
 
 const dish = (over: Partial<Parameters<typeof eligible>[0]> = {}) =>
   ({
@@ -115,4 +117,34 @@ test('client-supplied history is sanitised', () => {
     sanitizeHistory(Array.from({ length: 50 }, () => ({ role: 'user', content: 'x' }))).length,
     20,
   )
+})
+
+test('rate limiting opens, closes and resets per window', () => {
+  resetRateLimits()
+  const key = 'unit-test'
+  for (let i = 0; i < 3; i++) assert.equal(rateLimit(key, 3, 60).allowed, true)
+  const blocked = rateLimit(key, 3, 60)
+  assert.equal(blocked.allowed, false)
+  assert.ok(blocked.retryAfterSeconds > 0)
+  // A different caller has its own budget.
+  assert.equal(rateLimit('unit-test-other', 3, 60).allowed, true)
+  resetRateLimits()
+  assert.equal(rateLimit(key, 3, 60).allowed, true)
+})
+
+test('the client key prefers the forwarded address', () => {
+  const request = new Request('https://example.test/', {
+    headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' },
+  })
+  assert.equal(clientKey(request), '203.0.113.9')
+  assert.equal(clientKey(new Request('https://example.test/')), 'local')
+})
+
+test('charges add delivery and tax without changing the food subtotal', () => {
+  const empty = charges(0)
+  assert.deepEqual(empty, { subtotal: 0, delivery_fee: 0, taxes: 0, grand_total: 0 })
+  const cart = charges(400)
+  assert.equal(cart.subtotal, 400, 'guardrails are judged on the food subtotal')
+  assert.ok(cart.delivery_fee > 0)
+  assert.equal(cart.grand_total, cart.subtotal + cart.delivery_fee + cart.taxes)
 })

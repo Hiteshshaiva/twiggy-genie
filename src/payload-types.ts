@@ -166,6 +166,7 @@ export interface Config {
     orders: Order;
     carts: Cart;
     preferences: Preference;
+    'api-tokens': ApiToken;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -183,6 +184,7 @@ export interface Config {
     orders: OrdersSelect<false> | OrdersSelect<true>;
     carts: CartsSelect<false> | CartsSelect<true>;
     preferences: PreferencesSelect<false> | PreferencesSelect<true>;
+    'api-tokens': ApiTokensSelect<false> | ApiTokensSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -667,6 +669,39 @@ export interface Preference {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "api-tokens".
+ */
+export interface ApiToken {
+  id: number;
+  hash: string;
+  owner: number | User;
+  label?: string | null;
+  expires: string;
+  revoked?: boolean | null;
+  lastUsed?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -724,6 +759,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'preferences';
         value: number | Preference;
+      } | null)
+    | ({
+        relationTo: 'api-tokens';
+        value: number | ApiToken;
       } | null);
   globalSlug?: string | null;
   user:
@@ -1039,6 +1078,22 @@ export interface PreferencesSelect<T extends boolean = true> {
   maxSpice?: T;
   budgetPerDish?: T;
   notes?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "api-tokens_select".
+ */
+export interface ApiTokensSelect<T extends boolean = true> {
+  hash?: T;
+  owner?: T;
+  label?: T;
+  expires?: T;
+  revoked?: T;
+  lastUsed?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

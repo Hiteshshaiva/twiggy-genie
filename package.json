@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "@payloadcms/db-postgres": "4.0.0-beta.12",
     "@payloadcms/db-sqlite": "4.0.0-beta.12",
     "@payloadcms/figma": "1.0.0-beta.6",
     "@payloadcms/next": "4.0.0-beta.12",
@@ -31,6 +32,7 @@
     "@payloadcms/ui": "4.0.0-beta.12",
     "graphql": "^16.8.1",
     "html-react-parser": "^5.2.10",
+    "lucide-react": "^1.96.0",
     "monaco-editor": "0.55.1",
     "next": "16.4.6",
     "payload": "4.0.0-beta.12",

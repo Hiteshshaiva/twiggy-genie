@@ -108,6 +108,29 @@ export const Carts: CollectionConfig = {
   ],
 }
 
+/**
+ * Bearer tokens for programmatic clients (MCP, the official evaluation tests).
+ *
+ * Only a SHA-256 hash of the token is stored, so the database never holds a
+ * usable credential; the plaintext is returned once at issue time and never
+ * again. Tokens carry an expiry and a revoked flag, and the collection is not
+ * readable through the API at all.
+ */
+export const ApiTokens: CollectionConfig = {
+  slug: 'api-tokens',
+  admin: { hidden: true },
+  access: { read: deny, create: internal, update: internal, delete: internal },
+  indexes: [{ fields: ['hash'] }],
+  fields: [
+    { name: 'hash', type: 'text', required: true, unique: true, index: true },
+    { name: 'owner', type: 'relationship', relationTo: 'users', required: true },
+    { name: 'label', type: 'text', maxLength: 80 },
+    { name: 'expires', type: 'date', required: true },
+    { name: 'revoked', type: 'checkbox', defaultValue: false },
+    { name: 'lastUsed', type: 'date' },
+  ],
+}
+
 export const Preferences: CollectionConfig = {
   slug: 'preferences',
   admin: { hidden: true },
