@@ -64,8 +64,23 @@ const shared = {
  *    endpoint, seed and eval all run on a laptop with no services at all.
  */
 const isFigmaEnvironment = Boolean(process.env.FIGMA_EID || process.env.FIGMA_PROJECT_ID)
-const databaseUri = process.env.DATABASE_URI ?? process.env.POSTGRES_URL ?? ''
-const isPostgres = /^postgres(ql)?:\/\//.test(databaseUri)
+/**
+ * Normalise the connection string before deciding which adapter to use.
+ * A value pasted from a dashboard often arrives wrapped in quotes, with
+ * trailing whitespace, or still inside the `psql '...'` command the provider
+ * shows. Any of those would stop it being recognised as Postgres.
+ */
+export function normalizeDatabaseUri(raw: string | undefined): string {
+  if (!raw) return ''
+  let value = raw.trim()
+  const psql = /^psql\s+(.+)$/i.exec(value)
+  if (psql) value = psql[1].trim()
+  value = value.replace(/^["']|["']$/g, '').trim()
+  return value
+}
+
+const databaseUri = normalizeDatabaseUri(process.env.DATABASE_URI ?? process.env.POSTGRES_URL)
+const isPostgres = /^postgres(ql)?:\/\//i.test(databaseUri)
 
 export default isFigmaEnvironment
   ? buildFigmaConfig({
@@ -76,10 +91,15 @@ export default isFigmaEnvironment
       ...shared,
       secret: process.env.PAYLOAD_SECRET || 'twiggy-local-development-secret',
       editor: lexicalEditor(),
-      db: sqliteAdapter({
-        client: {
-          url: process.env.DATABASE_URI || `file:${path.resolve(dirname, '../twiggy-local.db')}`,
-        },
-        push: true,
-      }),
+            db: isPostgres
+        ? postgresAdapter({
+            pool: { connectionString: databaseUri },
+            push: process.env.PAYLOAD_DB_PUSH !== 'false',
+          })
+        : sqliteAdapter({
+            client: { url: databaseUri || `file:${path.resolve(dirname, '../twiggy-local.db')}` },
+            push: true,
+          }),
     })
+
+    
