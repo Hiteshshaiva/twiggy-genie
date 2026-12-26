@@ -4,6 +4,7 @@ import config from '@/payload.config'
 import type { Order, Preference, Restaurant, User } from '@/payload-types'
 import { cities, commerceContext, diets } from '@/collections/Commerce'
 import { charges } from './charges'
+import { mealContext } from './context'
 import {
   broadeningTerms,
   entryAllergens,
@@ -665,6 +666,7 @@ export async function tool(name: string, a: Record<string, unknown>, u: AppUser)
     const { view } = await loadPreferences(u)
     return { preferences: view, profile: profileView(u), history: await orderHistory(u) }
   }
+  if (name === 'get_suggestions') return mealContext(u.city)
   if (name === 'update_preferences') return { preferences: await savePreferences(u, a) }
   if (name === 'forget_preferences') {
     const { doc } = await loadPreferences(u)

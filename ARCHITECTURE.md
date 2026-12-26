@@ -65,12 +65,27 @@ cookie). `src/lib/rate-limit.ts` is a dependency-free fixed-window limiter appli
 token, Genie and MCP endpoints; it is per process, so a shared store is needed for multi-instance
 hosting.
 
+## Bonus feature architecture
+
+`src/lib/hinglish.ts` normalises Hinglish into English constraint phrasing before parsing, so the
+constraint parsers and the dish-query extractor are shared across both languages.
+`src/lib/context.ts` computes time of day locally and fetches weather from Open-Meteo as a
+best-effort, cached, fail-open call. `src/lib/voice.ts` wraps the browser Web Speech API with
+feature detection. `src/lib/group.ts` holds the group-order service: token lookup with elevated
+access against a read-denied collection, per-adder eligibility checks, and placement that funnels
+back through the owner's ordinary cart and confirmation flow rather than a second ordering path.
+
 ## Known limitations
 
 - Address geocoding is not implemented; coordinate accuracy depends on the profile, which accepts
   optional latitude and longitude.
 - The rate limiter lives in process memory, so on serverless each instance has its own counters.
 - Dish and restaurant photography is not included; cards are typographic.
+- Voice input relies on the browser's Web Speech API, so recognition works in Chrome and Edge only,
+  and it has not been verified with a real microphone in this repository.
+- The weather call has not been exercised against Open-Meteo from this environment; the fail-open
+  path and the time-of-day logic are covered by tests.
+- A group order assumes one delivery city and one organiser; splitting the bill is not modelled.
 - The SSE stream derives status by re-reading orders every two seconds rather than from a
   push from the simulator, so a transition surfaces within about two seconds rather than
   instantly.

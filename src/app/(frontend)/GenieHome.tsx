@@ -2,6 +2,7 @@
 
 import Image from 'next/image'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { listen, speak, speechSupported, stopSpeaking } from '@/lib/voice'
 
 type Dish = {
   dish_id: string
@@ -193,6 +194,12 @@ export default function HomePage({ initialPrompt = '' }: { initialPrompt?: strin
   const [authMode, setAuthMode] = useState('login')
   const [notice, setNotice] = useState('')
   const [input, setInput] = useState(initialPrompt)
+  // Voice ordering (bonus). Controls only appear where the browser supports it.
+  const [voiceReady, setVoiceReady] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [speakReplies, setSpeakReplies] = useState(false)
+  const [voiceError, setVoiceError] = useState('')
+  const stopListening = useRef<(() => void) | null>(null)
   const [messages, setMessages] = useState<{ user?: boolean; text: string; trace?: string[] }[]>([])
   const [busy, setBusy] = useState(false)
   const [liveTrace, setLiveTrace] = useState<string[]>([])
@@ -318,11 +325,43 @@ export default function HomePage({ initialPrompt = '' }: { initialPrompt?: strin
       setItems([])
       setTotal(0)
     }
-    setMessages((m) => [
-      ...m,
-      { text: r.error ?? r.answer ?? 'Try another request.', trace: r.trace },
-    ])
+    const reply = r.error ?? r.answer ?? 'Try another request.'
+    setMessages((m) => [...m, { text: reply, trace: r.trace }])
+    if (speakReplies) speak(reply)
     setBusy(false)
+  }
+
+  useEffect(() => {
+    setVoiceReady(speechSupported())
+    return () => {
+      stopListening.current?.()
+      stopSpeaking()
+    }
+  }, [])
+
+  function toggleListening() {
+    setVoiceError('')
+    if (listening) {
+      stopListening.current?.()
+      stopListening.current = null
+      setListening(false)
+      return
+    }
+    stopSpeaking()
+    const stop = listen(
+      (transcript, final) => {
+        setInput(transcript)
+        if (final && transcript.trim()) void send(transcript)
+      },
+      (error) => {
+        setListening(false)
+        stopListening.current = null
+        if (error) setVoiceError(error)
+      },
+    )
+    if (!stop) return setVoiceError('Speech recognition is not available in this browser.')
+    stopListening.current = stop
+    setListening(true)
   }
   async function mutate(action: string, args: Record<string, unknown> = {}) {
     if (busy) return
@@ -688,6 +727,21 @@ export default function HomePage({ initialPrompt = '' }: { initialPrompt?: strin
                   placeholder="Tell Genie what you’re craving…"
                   className="min-h-11 min-w-0 flex-1 rounded-xl px-2 text-sm"
                 />
+                {voiceReady && (
+                  <button
+                    type="button"
+                    onClick={toggleListening}
+                    aria-label={listening ? 'Stop dictation' : 'Speak your order'}
+                    aria-pressed={listening}
+                    className={`grid size-11 shrink-0 place-items-center rounded-xl border text-sm font-bold ${
+                      listening
+                        ? 'animate-pulse border-[#bc3d0d] bg-[#fdeee7] text-[#bc3d0d]'
+                        : 'border-[#e5d7ca] text-[#69584c]'
+                    }`}
+                  >
+                    {listening ? '■' : '🎤'}
+                  </button>
+                )}
                 <button
                   disabled={busy || !input.trim()}
                   aria-label="Send message"
@@ -696,6 +750,24 @@ export default function HomePage({ initialPrompt = '' }: { initialPrompt?: strin
                   <Icon name="send" size={18} />
                 </button>
               </form>
+              {voiceReady && (
+                <p className="mt-2 flex items-center gap-3 text-xs text-[#69584c]">
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={speakReplies}
+                      onChange={(e) => {
+                        setSpeakReplies(e.target.checked)
+                        if (!e.target.checked) stopSpeaking()
+                      }}
+                      className="accent-[#bc3d0d]"
+                    />
+                    Read replies aloud
+                  </label>
+                  {listening && <span className="font-bold text-[#bc3d0d]">Listening…</span>}
+                  {voiceError && <span className="text-[#91300c]">{voiceError}</span>}
+                </p>
+              )}
               <p className="mt-3 flex items-center gap-2 text-sm text-[#69584c]">
                 <Icon name="shield" size={17} /> Genie won’t order without confirmation.
                 {engine ? (

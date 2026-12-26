@@ -1,5 +1,5 @@
 import { getPayload } from 'payload'
-import config from '@/payload.config'
+import config, { normalizeDatabaseUri } from '@/payload.config'
 import { llmConfig } from '@/lib/llm'
 
 /**
@@ -10,6 +10,28 @@ import { llmConfig } from '@/lib/llm'
  * returned — only booleans and non-sensitive identifiers — so this is safe to
  * call from a terminal while setting the project up.
  */
+/**
+ * Describe the configured connection string without ever revealing it: the
+ * scheme and which adapter it selects are enough to diagnose the common
+ * mistakes, and neither is a credential.
+ */
+function databaseUriReport() {
+  const raw = process.env.DATABASE_URI ?? process.env.POSTGRES_URL ?? ''
+  const normalized = normalizeDatabaseUri(raw)
+  const scheme = /^([a-z+]+):\/\//i.exec(normalized)?.[1]?.toLowerCase() ?? null
+  const postgres = /^postgres(ql)?:\/\//i.test(normalized)
+  return {
+    set: Boolean(raw),
+    scheme,
+    needed_cleaning: Boolean(raw) && raw.trim() !== normalized,
+    selects_adapter: postgres ? 'postgres' : raw ? 'sqlite' : 'sqlite (default)',
+    hint:
+      raw && !postgres
+        ? 'DATABASE_URI is set but is not a postgres:// or postgresql:// URL, so the SQLite adapter was selected. On serverless hosting this will fail. Check for stray quotes, whitespace, or a copied psql command.'
+        : null,
+  }
+}
+
 export async function GET() {
   const llm = llmConfig()
   const report: Record<string, unknown> = {
@@ -25,6 +47,7 @@ export async function GET() {
       api_key_looks_malformed: /^["'\s]|["'\s]$/.test(process.env.LLM_API_KEY ?? ''),
       engine_that_will_be_used: llm ? 'llm' : 'rules',
     },
+    database_uri: databaseUriReport(),
   }
 
   try {

@@ -131,6 +131,39 @@ export const ApiTokens: CollectionConfig = {
   ],
 }
 
+/**
+ * Group orders (bonus): one shared cart that friends add to from a link.
+ *
+ * The token in the link is the capability, so the collection denies API reads
+ * entirely and every route looks the group up by token server-side. Adding an
+ * item is validated against the adding person's own diet and allergens; placing
+ * the order copies the lines into the owner's cart, so the owner's profile,
+ * the budget ceiling and the confirmation flow all still apply unchanged.
+ */
+export const GroupCarts: CollectionConfig = {
+  slug: 'group-carts',
+  admin: { hidden: true },
+  access: { read: deny, create: internal, update: internal, delete: internal },
+  indexes: [{ fields: ['token'] }],
+  fields: [
+    { name: 'owner', type: 'relationship', relationTo: 'users', required: true },
+    { name: 'token', type: 'text', required: true, unique: true, index: true },
+    { name: 'title', type: 'text', maxLength: 80 },
+    { name: 'city', type: 'select', options: [...cities], required: true },
+    { name: 'closed', type: 'checkbox', defaultValue: false },
+    {
+      name: 'items',
+      type: 'array',
+      maxRows: 40,
+      fields: [
+        { name: 'dish_id', type: 'text', required: true },
+        { name: 'quantity', type: 'number', required: true, min: 1, max: 50 },
+        { name: 'addedBy', type: 'text', required: true, maxLength: 120 },
+      ],
+    },
+  ],
+}
+
 export const Preferences: CollectionConfig = {
   slug: 'preferences',
   admin: { hidden: true },

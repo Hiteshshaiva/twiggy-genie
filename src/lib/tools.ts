@@ -166,6 +166,19 @@ export const toolRegistry = {
     z.object({}),
     z.object({ preferences, forgotten: z.boolean() }),
   ],
+  get_suggestions: [
+    'Get dish suggestions that suit the current time of day and weather in the user\u2019s city. Use it when the user has not said what they want ("I\u2019m hungry", "surprise me") to offer something apt instead of asking a bare question. Weather is best-effort and may be null; the time-of-day suggestions are always present.',
+    z.object({}),
+    z.object({
+      local_time: z.string(),
+      part_of_day: z.string(),
+      weather: z
+        .object({ temperature_c: z.number(), raining: z.boolean(), description: z.string() })
+        .nullable(),
+      suggests: z.array(z.string()),
+      reason: z.string(),
+    }),
+  ],
 } as const
 
 export type ToolName = keyof typeof toolRegistry

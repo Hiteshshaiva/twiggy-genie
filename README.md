@@ -132,6 +132,35 @@ tool call against what the user actually typed in the current turn:
 A refused call never reaches the commerce service; the model receives the refusal as a
 tool result and has to ask the user instead.
 
+## Bonus features
+
+**Hinglish.** `src/lib/hinglish.ts` rewrites Hinglish into the English phrasing every parser
+already understands ("kuch teekha chahiye 300 ke andar" becomes "spicy ... under 300"), so one
+parser serves both languages rather than two diverging ones. A Hinglish "haan" or "theek hai"
+reaches the same order-approval gate as "yes", and replies mirror the language the user wrote in.
+The LLM agent is additionally instructed to answer in the user's own language and script.
+
+**Voice ordering.** `src/lib/voice.ts` uses the browser's built-in Web Speech API — no key, no
+audio sent anywhere beyond what the browser itself does. The chat shows a microphone button and a
+"read replies aloud" toggle, both feature-detected so they are hidden where the browser cannot do
+it (recognition is Chrome and Edge only). Dictation sends automatically on a final transcript.
+
+**Group orders.** A shared cart friends add to from a link. The token in the link is the
+capability, so the `group-carts` collection denies API reads entirely and every operation looks the
+group up by token server-side. Each added line is validated against the **adding person's own** diet
+and allergens, so a shared link cannot be used to slip an allergen past a participant, and adding
+is refused from another city. Only the organiser can place the order, and placing it copies the
+lines into the organiser's own cart so the ordinary preview, the ₹2,000 ceiling and the
+confirmation flow all still apply — there is no second ordering path to secure. Start one from the
+chat sidebar; participants use `/group/<token>`.
+
+**Time-of-day and weather suggestions.** `src/lib/context.ts` suggests dishes that suit the hour
+(idli in the morning, khichdi late at night) and the weather (pakora when it rains, lassi above
+32°C). Weather comes from Open-Meteo, which needs no API key, with a 3-second timeout, a 15-minute
+per-city cache and a null result on any failure — a food request never fails because the weather
+service did. Exposed to agents as the `get_suggestions` tool, and used by the rule-based engine so
+a vague request ("I'm hungry") gets a suggestion instead of a bare question.
+
 ## Pages
 
 | Route                | What it is                                                                                     |
@@ -241,7 +270,7 @@ Run on 2026-12-23 against a local instance (Node 24.22.3, SQLite, seeded dataset
 | Average latency                  | 879 ms                                       |
 | Model cost                       | $0                                           |
 
-Unit tests: 16/16 pass (`pnpm test`). Integration tests: 18/18 pass
+Unit tests: 25/25 pass (`pnpm test`). Integration tests: 24/24 pass
 (`pnpm test:integration`). MCP SDK smoke test passes: the eight required tools plus the
 three preference tools, all with input and output schemas, 401 without a bearer token,
 per-user cart isolation, high-total gating, replayed and stale confirmations rejected,

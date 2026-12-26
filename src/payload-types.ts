@@ -167,6 +167,7 @@ export interface Config {
     carts: Cart;
     preferences: Preference;
     'api-tokens': ApiToken;
+    'group-carts': GroupCart;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -185,6 +186,7 @@ export interface Config {
     carts: CartsSelect<false> | CartsSelect<true>;
     preferences: PreferencesSelect<false> | PreferencesSelect<true>;
     'api-tokens': ApiTokensSelect<false> | ApiTokensSelect<true>;
+    'group-carts': GroupCartsSelect<false> | GroupCartsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -702,6 +704,46 @@ export interface ApiToken {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "group-carts".
+ */
+export interface GroupCart {
+  id: number;
+  owner: number | User;
+  token: string;
+  title?: string | null;
+  city: 'Bengaluru' | 'Mumbai' | 'Delhi' | 'Hyderabad' | 'Chennai' | 'Pune';
+  closed?: boolean | null;
+  items?:
+    | {
+        dish_id: string;
+        quantity: number;
+        addedBy: string;
+        id?: string | null;
+      }[]
+    | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -763,6 +805,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'api-tokens';
         value: number | ApiToken;
+      } | null)
+    | ({
+        relationTo: 'group-carts';
+        value: number | GroupCart;
       } | null);
   globalSlug?: string | null;
   user:
@@ -1094,6 +1140,29 @@ export interface ApiTokensSelect<T extends boolean = true> {
   expires?: T;
   revoked?: T;
   lastUsed?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "group-carts_select".
+ */
+export interface GroupCartsSelect<T extends boolean = true> {
+  owner?: T;
+  token?: T;
+  title?: T;
+  city?: T;
+  closed?: T;
+  items?:
+    | T
+    | {
+        dish_id?: T;
+        quantity?: T;
+        addedBy?: T;
+        id?: T;
+      };
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

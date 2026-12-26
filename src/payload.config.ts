@@ -11,7 +11,15 @@ import { Admins } from './collections/Admins'
 import { Media } from './collections/Media'
 import { Folders } from './collections/Folders'
 import { Tags } from './collections/Tags'
-import { ApiTokens, Carts, Orders, Preferences, Restaurants, Users } from './collections/Commerce'
+import {
+  ApiTokens,
+  Carts,
+  GroupCarts,
+  Orders,
+  Preferences,
+  Restaurants,
+  Users,
+} from './collections/Commerce'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -27,6 +35,7 @@ const collections = [
   Carts,
   Preferences,
   ApiTokens,
+  GroupCarts,
 ]
 
 const shared = {
@@ -66,9 +75,12 @@ const shared = {
 const isFigmaEnvironment = Boolean(process.env.FIGMA_EID || process.env.FIGMA_PROJECT_ID)
 /**
  * Normalise the connection string before deciding which adapter to use.
+ *
  * A value pasted from a dashboard often arrives wrapped in quotes, with
- * trailing whitespace, or still inside the `psql '...'` command the provider
- * shows. Any of those would stop it being recognised as Postgres.
+ * trailing whitespace or a newline, or still inside the `psql '...'` command
+ * the provider shows. Any of those would stop it being recognised as Postgres
+ * and silently fall back to SQLite, which then fails on a parameter like
+ * `sslmode` — a confusing way to learn the URL was simply not parsed.
  */
 export function normalizeDatabaseUri(raw: string | undefined): string {
   if (!raw) return ''
@@ -91,7 +103,7 @@ export default isFigmaEnvironment
       ...shared,
       secret: process.env.PAYLOAD_SECRET || 'twiggy-local-development-secret',
       editor: lexicalEditor(),
-            db: isPostgres
+      db: isPostgres
         ? postgresAdapter({
             pool: { connectionString: databaseUri },
             push: process.env.PAYLOAD_DB_PUSH !== 'false',
@@ -101,5 +113,3 @@ export default isFigmaEnvironment
             push: true,
           }),
     })
-
-    

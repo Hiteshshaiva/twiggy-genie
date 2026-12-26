@@ -101,7 +101,11 @@ async function smoke() {
     ]
     const names = tools.map((tool) => tool.name)
     for (const name of required) assert.ok(names.includes(name), `missing required tool ${name}`)
-    assert.equal(tools.length, 11, 'the eight required tools plus the three preference tools')
+    assert.equal(
+      tools.length,
+      12,
+      'the eight required tools, three preference tools and get_suggestions',
+    )
     assert.ok(tools.every((tool) => tool.inputSchema && tool.outputSchema))
     const menu = await call(first, 'get_menu', { restaurant_id: 'R001' })
     assert.ok(menu.structuredContent.dishes.some((dish) => dish.dish_id === 'D0001'))

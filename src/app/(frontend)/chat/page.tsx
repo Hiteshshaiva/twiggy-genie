@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import GenieHome from '../GenieHome'
 import { Logo } from '@/components/SiteChrome'
+import { StartGroupOrder } from '@/components/StartGroupOrder'
 import { ui } from '@/lib/ui'
 
 export const metadata: Metadata = {
@@ -47,6 +48,7 @@ export default async function ChatPage({
             </Link>
           ))}
         </nav>
+        <StartGroupOrder />
         <div className="grid gap-2 rounded-xl bg-[#F6F2E9] p-4 text-sm">
           <p className="flex items-center gap-2 font-bold">
             <ShieldCheck size={16} className="text-[#1F8A4C]" aria-hidden /> Safe by default

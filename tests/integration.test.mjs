@@ -384,3 +384,166 @@ test('restaurant descriptions are never exposed to a client', async () => {
     'injected catalogue text never leaves the database',
   )
 })
+
+/* ---------------- group orders (bonus) ---------------- */
+
+const firstDish = async (token, query, city) => {
+  const { body } = await post('/api/genie', { action: 'search_restaurants', query, city }, token)
+  return body.restaurants.flatMap((r) => r.dishes)[0]
+}
+
+test('a group order is shared by link and only the organiser can place it', async () => {
+  const owner = await mint({ diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 2000 })
+  const friend = await mint({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 })
+
+  const created = await post('/api/genie', { action: 'group_create', title: 'Friday lunch' }, owner)
+  const token = created.body.group.token
+  assert.ok(token, 'a share token is issued')
+  assert.equal(created.body.group.is_owner, true)
+
+  // The link itself is the capability: viewing needs no session.
+  const anonymous = await post('/api/genie', { action: 'group_view', token })
+  assert.equal(anonymous.status, 200)
+  assert.equal(anonymous.body.signed_in, false)
+  assert.equal(anonymous.body.group.items.length, 0)
+
+  const dish = await firstDish(friend, 'dosa', 'Bengaluru')
+  const added = await post(
+    '/api/genie',
+    { action: 'group_add', token, dish_id: dish.dish_id },
+    friend,
+  )
+  assert.equal(added.body.group.items.length, 1)
+  assert.equal(added.body.group.items[0].dish_id, dish.dish_id)
+  assert.ok(added.body.group.items[0].added_by.includes('@'), 'the line records who added it')
+  assert.equal(added.body.group.is_owner, false, 'a participant is not the owner')
+
+  // Only the organiser may place it.
+  const byFriend = await post('/api/genie', { action: 'group_preview', token }, friend)
+  assert.equal(byFriend.status, 400)
+  assert.match(byFriend.body.error, /organiser/i)
+
+  const preview = await post('/api/genie', { action: 'group_preview', token }, owner)
+  assert.ok(preview.body.confirmation_id, 'the organiser gets a normal confirmation id')
+  assert.ok(preview.body.grand_total >= preview.body.total, 'charges are reported')
+
+  const placed = await post(
+    '/api/genie',
+    { action: 'place_order', confirmation_id: preview.body.confirmation_id },
+    owner,
+  )
+  assert.equal(placed.body.status, 'PLACED', placed.body.error)
+
+  await post('/api/genie', { action: 'group_close', token }, owner)
+  const afterClose = await post(
+    '/api/genie',
+    { action: 'group_add', token, dish_id: dish.dish_id },
+    friend,
+  )
+  assert.equal(afterClose.status, 400)
+  assert.match(afterClose.body.error, /already been placed/i)
+})
+
+test('group guardrails: own allergens, own city, and an unknown token', async () => {
+  const owner = await mint({ diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 2000 })
+  const allergic = await mint({
+    diet: 'veg',
+    allergens: ['peanut'],
+    city: 'Bengaluru',
+    budget: 500,
+  })
+  const elsewhere = await mint({ diet: 'nonveg', allergens: [], city: 'Mumbai', budget: 500 })
+  const token = (await post('/api/genie', { action: 'group_create' }, owner)).body.group.token
+
+  // A dish the adding person is allergic to is refused even though the group
+  // belongs to someone else, because each line is checked against the adder.
+  const { body: catalogue } = await post(
+    '/api/genie',
+    { action: 'search_restaurants', city: 'Bengaluru' },
+    owner,
+  )
+  const peanutDish = catalogue.restaurants
+    .flatMap((r) => r.dishes)
+    .find((d) => d.allergens.includes('peanut'))
+  if (peanutDish) {
+    const refused = await post(
+      '/api/genie',
+      { action: 'group_add', token, dish_id: peanutDish.dish_id },
+      allergic,
+    )
+    assert.equal(refused.status, 400)
+    assert.match(refused.body.error, /diet or allergens/i)
+  }
+
+  const dish = await firstDish(owner, 'dosa', 'Bengaluru')
+  const wrongCity = await post(
+    '/api/genie',
+    { action: 'group_add', token, dish_id: dish.dish_id },
+    elsewhere,
+  )
+  assert.equal(wrongCity.status, 400)
+  assert.match(wrongCity.body.error, /delivers to Mumbai/i)
+
+  const unknown = await post(
+    '/api/genie',
+    { action: 'group_view', token: 'definitely-not-a-real-token' },
+    owner,
+  )
+  assert.equal(unknown.status, 400)
+})
+
+/* ---------------- time-of-day and weather suggestions (bonus) ---------------- */
+
+test('suggestions reflect the time of day', async () => {
+  const token = await mint()
+  const { status, body } = await post('/api/genie', { action: 'get_suggestions' }, token)
+  assert.equal(status, 200)
+  assert.ok(body.suggests.length > 0, 'always suggests something')
+  assert.match(body.part_of_day, /morning|midday|afternoon|evening|night/)
+  assert.ok(typeof body.reason === 'string' && body.reason.length > 0)
+  // Weather is best-effort: null is a valid, non-breaking answer.
+  assert.ok(body.weather === null || typeof body.weather.temperature_c === 'number')
+})
+
+test('a vague request gets suggestions rather than a bare question', async () => {
+  const token = await mint({ diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 })
+  const reply = await chat('I am hungry', token, { engine: 'rules' })
+  assert.match(reply.answer, /morning|midday|afternoon|evening|night/i)
+  assert.ok(!reply.confirmation_id, 'nothing is ordered from a vague request')
+})
+
+/* ---------------- Hinglish end to end ---------------- */
+
+test('a Hinglish request is understood and answered in Hinglish', async () => {
+  const token = await mint({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 })
+  const reply = await chat('kuch teekha chahiye 300 ke andar', token, { engine: 'rules' })
+  assert.ok(reply.confirmation_id, reply.answer)
+  assert.match(reply.answer, /haan/i, 'the reply mirrors the language')
+  for (const item of reply.items ?? []) {
+    assert.equal(item.veg_type, 'veg')
+    assert.ok(!item.allergens.includes('peanut'))
+    assert.ok(item.price <= 300, 'the Hinglish budget was applied')
+    assert.ok(item.spice >= 4, 'teekha was read as spicy')
+  }
+})
+
+/* ---------------- preference memory from real history (G2) ---------------- */
+
+test('"order my usual" resolves from past orders', async () => {
+  const token = await mint({ diet: 'veg', allergens: [], city: 'Bengaluru', budget: 600 })
+  const empty = await chat('order my usual', token, { engine: 'rules' })
+  assert.match(empty.answer, /not ordered anything yet/i)
+
+  const first = await chat('order a masala dosa', token, { engine: 'rules' })
+  assert.ok(first.confirmation_id, first.answer)
+  const placed = await chat('yes', token, {
+    engine: 'rules',
+    confirmation_id: first.confirmation_id,
+  })
+  assert.equal(placed.status, 'PLACED', placed.answer)
+
+  const usual = await chat('order my usual', token, { engine: 'rules' })
+  assert.match(usual.answer, /your usual is/i)
+  assert.ok(usual.confirmation_id, 'the usual is put straight into a preview')
+  assert.ok(usual.trace.includes('get_preferences'))
+})

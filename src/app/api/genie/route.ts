@@ -14,6 +14,14 @@ import {
 import { genie } from '@/lib/genie'
 import { runAgent, sanitizeHistory } from '@/lib/agent'
 import { rateLimited } from '@/lib/rate-limit'
+import {
+  addToGroup,
+  closeGroup,
+  createGroup,
+  listGroups,
+  previewGroup,
+  viewGroup,
+} from '@/lib/group'
 import { llmEnabled } from '@/lib/llm'
 
 export async function POST(request: Request) {
@@ -120,6 +128,9 @@ export async function POST(request: Request) {
           ? { user: profileView(user), ...(await tool('view_cart', {}, user)) }
           : { user: null, items: [], total: 0 },
       )
+    // A group link is the capability, so viewing one needs no session.
+    if (a.action === 'group_view')
+      return Response.json({ group: await viewGroup(a.token, user), signed_in: Boolean(user) })
     if (!user)
       return Response.json({ error: 'Sign in to use your cart and orders.' }, { status: 401 })
     if (a.action === 'profile') {
@@ -139,6 +150,15 @@ export async function POST(request: Request) {
     }
     if (a.action === 'orders')
       return Response.json({ orders: (await listOrders(user)).map(orderEvent) })
+    // Group orders (bonus). Viewing is gated by the link token, which is why
+    // group_view is also reachable above without a session.
+    if (a.action === 'group_create')
+      return Response.json({ group: await createGroup(user, a.title) })
+    if (a.action === 'group_add')
+      return Response.json({ group: await addToGroup(a.token, user, a.dish_id, a.quantity) })
+    if (a.action === 'group_preview') return Response.json(await previewGroup(a.token, user))
+    if (a.action === 'group_close') return Response.json(await closeGroup(a.token, user))
+    if (a.action === 'group_list') return Response.json({ groups: await listGroups(user) })
     if (
       ![
         'search_restaurants',
@@ -152,6 +172,7 @@ export async function POST(request: Request) {
         'get_preferences',
         'update_preferences',
         'forget_preferences',
+        'get_suggestions',
       ].includes(a.action)
     )
       return fail('Unknown action.')

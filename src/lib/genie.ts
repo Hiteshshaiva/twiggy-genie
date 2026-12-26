@@ -1,4 +1,5 @@
 import {
+  cityOf,
   CommerceError,
   normalize,
   search,
@@ -7,18 +8,27 @@ import {
   type AppUser,
 } from './commerce'
 import { extractDishQuery } from './matching'
+import { hinglishSuffix, looksHinglish, toParsableEnglish } from './hinglish'
+import { mealContext } from './context'
 
 export async function genie(
   a: Record<string, unknown>,
   u: AppUser | null,
   onTool?: (name: string) => void,
 ) {
-  const text = String(a.text ?? '')
+  const original = String(a.text ?? '')
     .trim()
     .toLowerCase()
     .slice(0, 500)
+  // Hinglish is rewritten into the English phrasing every parser below already
+  // understands, so one parser serves both languages.
+  const hinglish = looksHinglish(original)
+  const text = hinglish ? toParsableEnglish(original) : original
   const trace: string[] = []
-  const say = (answer: string) => ({ answer, trace })
+  const say = (answer: string) => ({
+    answer: hinglish ? answer + hinglishSuffix(/reply .yes./i.test(answer)) : answer,
+    trace,
+  })
   const note = (name: string) => {
     trace.push(name)
     onTool?.(name)
@@ -116,6 +126,42 @@ export async function genie(
         ),
       }
     }
+    // G2: "order my usual" resolves from real order history rather than asking
+    // again for something already known.
+    if (
+      /\b(my usual|the usual|usual order|usual meal|same as last time|same as always)\b/.test(
+        original,
+      )
+    ) {
+      if (!u) return say('Sign in and I can remember your usual order.')
+      const known = (await call('get_preferences')) as {
+        history: {
+          orders_placed: number
+          usual: { dish_id: string; name: string; restaurant_id: string; times: number }[]
+        }
+        preferences: { favourite_dishes: string[] }
+      }
+      const favourite = known.history.usual[0]
+      if (!favourite) {
+        const named = known.preferences.favourite_dishes[0]
+        if (!named)
+          return say(
+            'You have not ordered anything yet, so I do not know your usual. Tell me a dish you like and I will remember it.',
+          )
+        return say(`You told me you usually go for ${named}. Shall I look for that?`)
+      }
+      await call('add_to_cart', { dish_id: favourite.dish_id, quantity: 1, absolute: true })
+      const preview = (await call('preview_order')) as {
+        total: number
+        needs_extra_confirmation: boolean
+      }
+      return {
+        ...preview,
+        ...say(
+          `Your usual is ${favourite.name} (ordered ${favourite.times}×). Cart total ₹${preview.total}. ${approval(preview.needs_extra_confirmation)}`,
+        ),
+      }
+    }
     const allergyMatches = [
       ...text.matchAll(
         /(?:\bno\b|\bwithout\b|\ballergic to\b|\ballergy to\b)\s+(?:any\s+)?([a-z_]+(?:[ -]nut)?)/g,
@@ -159,8 +205,14 @@ export async function genie(
       !timing &&
       !minSpice &&
       !/\bquick\b/.test(text)
-    )
-      return say('What would you like me to prioritize: a cuisine, a budget, or a delivery time?')
+    ) {
+      // Bonus: rather than a bare question, suggest what suits the hour and the
+      // weather, then still ask the one clarifying question.
+      const context = await mealContext(u?.city ?? cityOf(a.city))
+      return say(
+        `${context.reason} Would you like one of those, or shall I go by a cuisine, a budget, or a delivery time?`,
+      )
+    }
     note('search_restaurants')
     const found = await searchWithFallback(
       {

@@ -12,6 +12,9 @@ import {
 import { gate, sanitizeHistory } from '../src/lib/policy'
 import { clientKey, rateLimit, resetRateLimits } from '../src/lib/rate-limit'
 import { charges } from '../src/lib/charges'
+import { normalizeDatabaseUri } from '../src/payload.config'
+import { looksHinglish, toParsableEnglish } from '../src/lib/hinglish'
+import { partOfDay, suggestionsForHour, suggestionsForWeather } from '../src/lib/context'
 
 const dish = (over: Partial<Parameters<typeof eligible>[0]> = {}) =>
   ({
@@ -184,4 +187,96 @@ test('constraint clauses are stripped out of the dish query', () => {
   assert.equal(extractDishQuery('something for dinner'), '')
   assert.equal(extractDishQuery('a light lunch'), '')
   assert.equal(extractDishQuery('chinese food'), 'chinese')
+})
+
+test('a pasted connection string is normalised before the adapter is chosen', () => {
+  const expected = 'postgresql://u:p@host.neon.tech/db?sslmode=require'
+  // Each of these is a real way a dashboard value arrives.
+  assert.equal(normalizeDatabaseUri(expected), expected)
+  assert.equal(normalizeDatabaseUri(`  ${expected}\n`), expected)
+  assert.equal(normalizeDatabaseUri(`"${expected}"`), expected)
+  assert.equal(normalizeDatabaseUri(`'${expected}'`), expected)
+  assert.equal(normalizeDatabaseUri(`psql '${expected}'`), expected)
+  assert.equal(normalizeDatabaseUri(undefined), '')
+  assert.equal(normalizeDatabaseUri(''), '')
+})
+
+/* ---------------- Hinglish ---------------- */
+
+test('Hinglish is detected without false positives on English', () => {
+  assert.equal(looksHinglish('kuch teekha chahiye 300 ke andar'), true)
+  assert.equal(looksHinglish('mujhe dosa chahiye jaldi'), true)
+  assert.equal(looksHinglish('find me a spicy dosa under 300'), false)
+  assert.equal(looksHinglish('order a masala dosa'), false)
+})
+
+test('Hinglish rewrites into the constraint phrasing the parsers understand', () => {
+  const budget = toParsableEnglish('kuch teekha chahiye 300 ke andar')
+  assert.match(budget, /spicy/)
+  assert.match(budget, /under 300/)
+
+  assert.match(toParsableEnglish('20 minute me chahiye'), /in 20 minutes/)
+  assert.match(toParsableEnglish('jaldi bhejo'), /quick/)
+  assert.match(toParsableEnglish('bina pyaaz'), /without pyaaz/)
+  assert.match(toParsableEnglish('peanut nahi chahiye'), /no peanut/)
+  assert.match(toParsableEnglish('do logon ke liye'), /for two/)
+  // A Hinglish yes must reach the approval gate.
+  assert.match(toParsableEnglish('haan ji'), /yes/)
+  assert.match(toParsableEnglish('theek hai'), /yes/)
+})
+
+test('Hinglish filler never survives as a dish query', () => {
+  assert.equal(extractDishQuery(toParsableEnglish('bhook lagi hai')), '')
+  assert.equal(extractDishQuery(toParsableEnglish('kuch accha batao')), 'batao')
+  assert.equal(extractDishQuery(toParsableEnglish('mujhe dosa chahiye')), 'dosa')
+})
+
+test('English passes through the Hinglish rewriter unchanged in meaning', () => {
+  const english = 'order a masala dosa under 300 that arrives in 30 minutes'
+  assert.match(toParsableEnglish(english), /masala dosa/)
+  assert.match(toParsableEnglish(english), /under 300/)
+  assert.match(toParsableEnglish(english), /in 30 minutes/)
+})
+
+/* ---------------- time of day and weather ---------------- */
+
+test('part of day covers the whole clock', () => {
+  assert.equal(partOfDay(2), 'late night')
+  assert.equal(partOfDay(6), 'early morning')
+  assert.equal(partOfDay(9), 'morning')
+  assert.equal(partOfDay(13), 'midday')
+  assert.equal(partOfDay(16), 'afternoon')
+  assert.equal(partOfDay(20), 'evening')
+  assert.equal(partOfDay(23), 'late night')
+})
+
+test('suggestions shift with the hour', () => {
+  assert.ok(suggestionsForHour(8).includes('idli'), 'breakfast in the morning')
+  assert.ok(suggestionsForHour(13).includes('biryani'), 'a full meal at midday')
+  assert.ok(suggestionsForHour(2).includes('khichdi'), 'something light late at night')
+  for (const hour of [0, 6, 9, 13, 16, 20, 23]) assert.ok(suggestionsForHour(hour).length > 0)
+})
+
+test('weather shifts suggestions, and missing weather changes nothing', () => {
+  assert.deepEqual(suggestionsForWeather(null), [], 'weather is optional')
+  assert.ok(
+    suggestionsForWeather({ temperature_c: 24, raining: true, description: 'rainy' }).includes(
+      'pakora',
+    ),
+  )
+  assert.ok(
+    suggestionsForWeather({ temperature_c: 36, raining: false, description: 'clear' }).includes(
+      'lassi',
+    ),
+  )
+  assert.ok(
+    suggestionsForWeather({ temperature_c: 14, raining: false, description: 'cloudy' }).includes(
+      'soup',
+    ),
+  )
+  // A pleasant day adds nothing, so the hour decides on its own.
+  assert.deepEqual(
+    suggestionsForWeather({ temperature_c: 25, raining: false, description: 'clear' }),
+    [],
+  )
 })
